@@ -23,7 +23,11 @@ The supplied IDs are saved in private `var/entra.local.json` on this laptop. No 
    powershell -ExecutionPolicy Bypass -File .\start-microsoft.ps1
    ```
 
-   The launcher reads the secret through a hidden prompt and passes it only in the process environment. It protects the runtime folder, creates and integrity-checks a SQLite backup, applies the new identity-link migration, links the supplied Microsoft user to the existing `vineet` account, and starts Waitress. It restores its previous environment when stopped. This is a laptop testing launcher, not a production service.
+   On the first start, the launcher reads the secret through a hidden prompt and saves an encrypted copy using Windows DPAPI under `var/credentials/` (or the configured runtime data directory). Later starts reuse that copy without prompting. The encrypted filename is specific to the tenant/application, and the directory is restricted to the current Windows account and SYSTEM. The decrypted value is passed to the application only through its process environment. The launcher creates and integrity-checks a SQLite backup, applies pending migrations, preserves the Microsoft identity link, and starts Waitress. It restores its previous environment when stopped. This is a laptop testing launcher, not a production service.
+
+   To replace an expired or incorrect secret, stop the server and run `powershell -ExecutionPolicy Bypass -File .\start-microsoft.ps1 -RefreshSecret`. Enter the replacement only in the hidden prompt. Never commit `var/`, `*.dpapi.json`, or a plaintext secret. The cached file is not a portable credential for another machine or service account; use the appropriate protected service environment/secret manager for server deployment. A missing cache prompts once; an unreadable cache fails with replacement instructions rather than silently exposing or discarding it. Credential expiry remains controlled by Microsoft.
+
+   Encryption uses PowerShell's [DPAPI-backed SecureString conversion](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/convertfrom-securestring?view=powershell-5.1), without a separately stored encryption key.
 
 5. Open **http://localhost:8000/login/** and select **Sign in with Microsoft**. Verify Finance home, Bank reconciliation, and your existing run history. An old report can still have expired under the existing retention policy.
 

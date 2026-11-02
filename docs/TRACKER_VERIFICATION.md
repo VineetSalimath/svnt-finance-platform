@@ -33,3 +33,5 @@ The workbook parser maps all 28 receivable business columns and all 17 retention
 Additional synthetic tests cover editable historical accounting fields without balance changes, date-change reasons and before/after history, date removal, stale and unchanged rescheduling, assigned-user access, actual contact frequency independent of rescheduling, recovery of old history with explicit unknown values, source-field restoration on upgrade, and visibility of both authorized platform modules.
 
 After these changes, the complete local suite passed **191 tests and 15 subtests**. Django system checks and migration drift checks also passed. The existing MSAL warning remains unchanged.
+
+The Windows launcher now supports DPAPI-encrypted credential caching and `-RefreshSecret`. Synthetic Windows checks passed for encrypt/decrypt roundtrip, application scoping, credential replacement, restricted directory ACLs, corruption handling and absence of plaintext storage. No actual client secret was read or saved by these tests. The new cache takes effect after the user enters the real credential privately on their next launch.

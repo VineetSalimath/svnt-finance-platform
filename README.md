@@ -21,7 +21,7 @@ An internal web application for reviewing bank receipts against Grow Smart outst
 
 ## Start on this laptop
 
-For Microsoft Entra sign-in, follow [Microsoft sign-in setup](docs/MICROSOFT_SIGN_IN.md) and use `start-microsoft.ps1`. It prompts privately for the client secret, backs up the local database and preserves existing account/report ownership. The ordinary `start.ps1` workflow below remains available for local-password testing. Microsoft sign-in must pass a live test before hosting or disabling local login.
+For Microsoft Entra sign-in, follow [Microsoft sign-in setup](docs/MICROSOFT_SIGN_IN.md) and use `start-microsoft.ps1`. It prompts privately for the client secret once, remembers it encrypted for the current Windows account, backs up the local database and preserves existing account/report ownership. Use `-RefreshSecret` when rotating the credential. The ordinary `start.ps1` workflow below remains available for local-password testing. Microsoft sign-in must pass a live test before hosting or disabling local login.
 
 The environment and database are already prepared. Open PowerShell:
 
