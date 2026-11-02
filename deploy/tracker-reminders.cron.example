@@ -1,0 +1,6 @@
+# Example only. Install only after the server owner approves scheduling.
+# Run as the restricted application service account. Paths are placeholders.
+# Supply protected SVNT_* environment variables through the server's service configuration.
+# Daily at 09:00 in the server's configured Asia/Kolkata timezone. No email delivery:
+0 9 * * * cd /opt/svnt-finance-platform && /opt/svnt-finance-platform/.venv/bin/python manage.py tracker_reminders
+# Add --deliver only after explicit approval and successful internal email testing.

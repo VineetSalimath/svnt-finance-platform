@@ -1,0 +1,1 @@
+<dl class="math-parts">{% for part in c.parts %}<div><dt>{{ part.label }}</dt><dd>₹{{ part.amount|floatformat:2 }}</dd></div>{% endfor %}</dl><details><summary>Show full calculation</summary><p>{{ c.calculation }}</p></details>

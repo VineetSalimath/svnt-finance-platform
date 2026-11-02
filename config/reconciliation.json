@@ -1,0 +1,85 @@
+{
+  "version": "1.3",
+  "currency": "INR",
+  "bank_profile": "svnt-primary",
+  "tolerance": "1.00",
+  "rates": [
+    "0",
+    "0.001",
+    "0.02",
+    "0.10"
+  ],
+  "gst_rate": "0.18",
+  "invoice_gst_rates": {},
+  "test_gst_withheld": true,
+  "gst_tds_rate": "0.02",
+  "central_government_customers": [],
+  "test_deferred_deductions": true,
+  "test_mixed_invoice_rates": true,
+  "max_combination": 5,
+  "customer_max_combination": {},
+  "max_evaluations": 250000,
+  "max_candidates": 100,
+  "max_run_seconds": 60,
+  "max_receipt_seconds": 2,
+  "max_file_bytes": 10485760,
+  "max_uncompressed_bytes": 104857600,
+  "max_rows": 5000,
+  "max_columns": 40,
+  "max_credits": 500,
+  "two_digit_year_start": 2000,
+  "exclude_voucher_patterns": [
+    "^JV[-/]",
+    "^DB[-/]"
+  ],
+  "invoice_patterns": [
+    "^SVIN/\\d{2}-\\d{2}/\\d+$",
+    "^SVINFO/\\d{2}-\\d{2}/\\d+$",
+    "^SVNT/\\d{2}-\\d{2}/(?:\\d+|RM\\d+)$",
+    "^SVBLR/\\d{2}-\\d{2}/\\d+$"
+  ],
+  "aliases": {},
+  "customer_merge_map": {},
+  "bank": {
+    "sheet": "Sheet 1",
+    "date_formats": [
+      "%d/%m/%y"
+    ],
+    "csv_encoding": "utf-8-sig",
+    "csv_delimiter": ",",
+    "decimal_separator": ".",
+    "group_separator": ",",
+    "columns": {
+      "date": "Date",
+      "description": "Narration",
+      "reference": "Chq./Ref.No.",
+      "value_date": "Value Dt",
+      "debit": "Withdrawal Amt.",
+      "credit": "Deposit Amt.",
+      "balance": "Closing Balance"
+    }
+  },
+  "receivables": {
+    "sheet": "Accounts Receivable Report",
+    "date_formats": [
+      "%Y-%m-%d",
+      "%d/%m/%Y"
+    ],
+    "csv_encoding": "utf-8-sig",
+    "csv_delimiter": ",",
+    "decimal_separator": ".",
+    "group_separator": ",",
+    "columns": {
+      "sequence": "Sl. No",
+      "customer": "Customer",
+      "invoice_id": "Voucher No",
+      "date": "Voucher Date",
+      "original": "Voucher Amount",
+      "outstanding": "Outstanding Amount",
+      "po": "PO Number",
+      "po_date": "PO Date"
+    }
+  },
+  "bank_accounts": {},
+  "beneficiary_names": []
+}

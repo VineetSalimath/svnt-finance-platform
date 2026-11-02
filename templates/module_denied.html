@@ -1,0 +1,2 @@
+{% extends 'base.html' %}{% block title %}Access needed · SVNT Finance{% endblock %}
+{% block content %}<section class="card empty"><h1>Access needed</h1><p>Your account does not have access to {{ module.title }}. Ask your administrator to enable it.</p><p><a href="{% url 'home' %}">Back to Finance home</a></p></section>{% endblock %}

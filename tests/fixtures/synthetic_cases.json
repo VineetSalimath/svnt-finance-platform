@@ -1,0 +1,612 @@
+{
+  "purpose": "Fictional regression cases for basic-value deductions. No real payment details.",
+  "defaults": {
+    "bank_sheet": "Sheet 1",
+    "bank_header_row": 20,
+    "bank_headers": [
+      "Date",
+      "Narration",
+      "Chq./Ref.No.",
+      "Value Dt",
+      "Withdrawal Amt.",
+      "Deposit Amt.",
+      "Closing Balance"
+    ],
+    "receivables_sheet": "Accounts Receivable Report",
+    "receivables_header_row": 1,
+    "receivables_headers": [
+      "Sl. No",
+      "Customer",
+      "Voucher No",
+      "Voucher Date",
+      "Voucher Amount",
+      "Outstanding Amount",
+      "PO Number",
+      "PO Date"
+    ],
+    "currency_assumption": "INR",
+    "amount_tolerance": "1.00",
+    "rates_in_order": [
+      "0",
+      "0.001",
+      "0.02",
+      "0.10"
+    ],
+    "matching_base": "Outstanding Amount",
+    "rounding": "Half up; basic per invoice = outstanding / 1.18 to two decimals, then deduction on summed basic",
+    "bank_date": "21/10/26",
+    "invoice_date": "2026-10-01T05:30:10",
+    "fixture_note": "When materialized as XLSX, Voucher Date is a native Excel date with mm-dd-yy format; bank dates stay dd/mm/yy strings. Case shorthand fields map to the exact headers above. Omitted voucher_amount equals outstanding_amount. All invoice IDs and customer names below are fictional."
+  },
+  "cases": [
+    {
+      "id": "exact",
+      "customer": "SYNTHETIC ALPHA WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9001",
+          "outstanding_amount": "10000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-001",
+          "narration": "NEFT-SYN-001-SYNTHETIC ALPHA WORKS",
+          "amount": "10000.00"
+        }
+      ],
+      "expected": {
+        "status": "Clear proposal; pending review",
+        "rate": "0",
+        "deduction": "0.00",
+        "expected_net": "10000.00",
+        "difference": "0.00"
+      }
+    },
+    {
+      "id": "deduction_0_1_percent",
+      "customer": "SYNTHETIC BRAVO WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9002",
+          "outstanding_amount": "11800.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-002",
+          "narration": "NEFT-SYN-002-SYNTHETIC BRAVO WORKS",
+          "amount": "11790.00"
+        }
+      ],
+      "expected": {
+        "status": "Clear proposal; pending review",
+        "rate": "0.001",
+        "deduction": "10.00",
+        "expected_net": "11790.00",
+        "difference": "0.00",
+        "label": "Possible deduction",
+        "base": "11800.00"
+      }
+    },
+    {
+      "id": "deduction_2_percent",
+      "customer": "SYNTHETIC CHARLIE WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9003",
+          "outstanding_amount": "11800.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-003",
+          "narration": "RTGS-SYN-003-SYNTHETIC CHARLIE WORKS",
+          "amount": "11600.00"
+        }
+      ],
+      "expected": {
+        "status": "Clear proposal; pending review",
+        "rate": "0.02",
+        "deduction": "200.00",
+        "expected_net": "11600.00",
+        "difference": "0.00",
+        "base": "11800.00"
+      }
+    },
+    {
+      "id": "deduction_10_percent",
+      "customer": "SYNTHETIC DELTA WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9004",
+          "outstanding_amount": "11800.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-004",
+          "narration": "NEFT-SYN-004-SYNTHETIC DELTA WORKS",
+          "amount": "10800.00"
+        }
+      ],
+      "expected": {
+        "status": "Clear proposal; pending review",
+        "rate": "0.10",
+        "deduction": "1000.00",
+        "expected_net": "10800.00",
+        "difference": "0.00",
+        "base": "11800.00"
+      }
+    },
+    {
+      "id": "combined_invoices_with_deduction",
+      "customer": "SYNTHETIC ECHO WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9005",
+          "outstanding_amount": "7080.00"
+        },
+        {
+          "id": "SVINFO/26-27/9006",
+          "outstanding_amount": "4720.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-005",
+          "narration": "NEFT-SYN-005-SYNTHETIC ECHO WORKS",
+          "amount": "11600.00"
+        }
+      ],
+      "expected": {
+        "status": "Clear proposal; pending review",
+        "invoice_count": 2,
+        "base": "11800.00",
+        "rate": "0.02",
+        "deduction": "200.00",
+        "expected_net": "11600.00",
+        "difference": "0.00"
+      }
+    },
+    {
+      "id": "missing_customer",
+      "customer": "SYNTHETIC FOXTROT WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9007",
+          "outstanding_amount": "7300.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-006",
+          "narration": "NEFT-SYN-006-PAYMENT",
+          "amount": "7300.00"
+        }
+      ],
+      "expected": {
+        "status": "Review required",
+        "reason": "Amount-only candidate; no reliable customer identity",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "ambiguous_branch_name",
+      "invoices": [
+        {
+          "customer": "SYNTHETIC GEM NORTH",
+          "id": "SVIN/26-27/9008",
+          "outstanding_amount": "8000.00"
+        },
+        {
+          "customer": "SYNTHETIC GEM SOUTH",
+          "id": "SVIN/26-27/9009",
+          "outstanding_amount": "8000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-007",
+          "narration": "NEFT-SYN-007-SYNTHETIC GEM",
+          "amount": "8000.00"
+        }
+      ],
+      "expected": {
+        "status": "Review required",
+        "candidate_count_at_least": 2,
+        "reason": "Branch identity ambiguous",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "two_close_amounts",
+      "customer": "SYNTHETIC HOTEL WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9010",
+          "outstanding_amount": "5000.00"
+        },
+        {
+          "id": "SVIN/26-27/9011",
+          "outstanding_amount": "5000.50"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-008",
+          "narration": "NEFT-SYN-008-SYNTHETIC HOTEL WORKS",
+          "amount": "5000.00"
+        }
+      ],
+      "expected": {
+        "status": "Review required",
+        "candidate_count_at_least": 2,
+        "reason": "Both candidates within tolerance despite one exact amount",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "partial_payment",
+      "customer": "SYNTHETIC INDIA WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9012",
+          "outstanding_amount": "10000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-009",
+          "narration": "NEFT-SYN-009-SYNTHETIC INDIA WORKS",
+          "amount": "4000.00"
+        }
+      ],
+      "expected": {
+        "status": "Unmatched; possible partial payment exception",
+        "reason": "No tested deduction explains the receipt",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "duplicate_bank_row",
+      "customer": "SYNTHETIC JULIET WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9013",
+          "outstanding_amount": "12000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-010",
+          "narration": "NEFT-SYN-010-SYNTHETIC JULIET WORKS",
+          "amount": "12000.00"
+        },
+        {
+          "reference": "SYN-010",
+          "narration": "NEFT-SYN-010-SYNTHETIC JULIET WORKS",
+          "amount": "12000.00"
+        }
+      ],
+      "expected": {
+        "raw_credit_count": 2,
+        "unique_credit_count": 1,
+        "duplicate_count": 1,
+        "maximum_invoice_allocations": 1,
+        "status": "Duplicate exception; review required"
+      }
+    },
+    {
+      "id": "no_matching_invoice",
+      "customer": "SYNTHETIC KILO WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9014",
+          "outstanding_amount": "2000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-011",
+          "narration": "NEFT-SYN-011-SYNTHETIC KILO WORKS",
+          "amount": "17500.00"
+        }
+      ],
+      "expected": {
+        "status": "Unmatched",
+        "reason": "No individual or combination amount within tolerance",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "use_outstanding_not_original_voucher",
+      "customer": "SYNTHETIC LIMA WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9015",
+          "voucher_amount": "29500.00",
+          "outstanding_amount": "11800.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-012",
+          "narration": "NEFT-SYN-012-SYNTHETIC LIMA WORKS",
+          "amount": "11600.00"
+        }
+      ],
+      "expected": {
+        "status": "Review required; partly settled basic allocation assumed",
+        "base": "11800.00",
+        "rate": "0.02",
+        "deduction": "200.00",
+        "expected_net": "11600.00",
+        "difference": "0.00"
+      }
+    },
+    {
+      "id": "exclude_jv_and_db",
+      "customer": "SYNTHETIC MIKE WORKS",
+      "invoices": [
+        {
+          "id": "JV-26-27-9001",
+          "outstanding_amount": "11000.00"
+        },
+        {
+          "id": "DB/26-27/9001",
+          "outstanding_amount": "7000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-013",
+          "narration": "NEFT-SYN-013-SYNTHETIC MIKE WORKS",
+          "amount": "11000.00"
+        }
+      ],
+      "expected": {
+        "status": "Unmatched",
+        "excluded_voucher_count": 2,
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "competing_credits_for_one_invoice",
+      "customer": "SYNTHETIC NOVEMBER WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9016",
+          "outstanding_amount": "6000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-014A",
+          "narration": "NEFT-SYN-014A-SYNTHETIC NOVEMBER WORKS",
+          "amount": "6000.00"
+        },
+        {
+          "reference": "SYN-014B",
+          "narration": "NEFT-SYN-014B-SYNTHETIC NOVEMBER WORKS",
+          "amount": "6000.00"
+        }
+      ],
+      "expected": {
+        "status": "Both Review required",
+        "reason": "Allocation conflict; must be invariant to input row order",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "possible_split_payment",
+      "customer": "SYNTHETIC OSCAR WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9017",
+          "outstanding_amount": "10000.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-015A",
+          "narration": "NEFT-SYN-015A-SYNTHETIC OSCAR WORKS",
+          "amount": "4000.00"
+        },
+        {
+          "reference": "SYN-015B",
+          "narration": "NEFT-SYN-015B-SYNTHETIC OSCAR WORKS",
+          "amount": "6000.00"
+        }
+      ],
+      "expected": {
+        "status": "Possible split payment; manual review",
+        "clear_allocations": 0,
+        "reason": "Combined receipts equal outstanding, but allocation requires remittance evidence"
+      }
+    },
+    {
+      "id": "preserve_leading_zero_reference",
+      "customer": "SYNTHETIC PAPA WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9018",
+          "outstanding_amount": "3200.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "000SYN016",
+          "narration": "NEFT-000SYN016-SYNTHETIC PAPA WORKS",
+          "amount": "3200.00"
+        }
+      ],
+      "expected": {
+        "reference_exact": "000SYN016",
+        "status": "Clear proposal; pending review"
+      }
+    },
+    {
+      "id": "invoice_after_payment_date",
+      "customer": "SYNTHETIC QUEBEC WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9019",
+          "invoice_date": "2026-10-20T05:30:10",
+          "outstanding_amount": "6400.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-017",
+          "date": "02/10/26",
+          "narration": "NEFT-SYN-017-SYNTHETIC QUEBEC WORKS",
+          "amount": "6400.00"
+        }
+      ],
+      "expected": {
+        "status": "No clear match; possible advance exception",
+        "clear_allocations": 0
+      }
+    },
+    {
+      "id": "po_is_not_invoice_id",
+      "customer": "SYNTHETIC ROMEO WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9020",
+          "outstanding_amount": "2100.00",
+          "po_number": "PO-SYNTHETIC-001"
+        },
+        {
+          "id": "SVIN/26-27/9021",
+          "outstanding_amount": "2100.00",
+          "po_number": "PO-SYNTHETIC-001"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-018",
+          "narration": "NEFT-SYN-018-SYNTHETIC ROMEO WORKS PO-SYNTHETIC-001",
+          "amount": "2100.00"
+        }
+      ],
+      "expected": {
+        "status": "Review required",
+        "candidate_count_at_least": 2,
+        "reason": "Shared PO does not identify one invoice"
+      }
+    },
+    {
+      "id": "gst_held_unapproved_customer",
+      "customer": "SYNTHETIC SIERRA WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9022",
+          "outstanding_amount": "35400.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-GST",
+          "narration": "SYNTHETIC SIERRA WORKS",
+          "amount": "29400.00"
+        }
+      ],
+      "expected": {
+        "status": "Unmatched"
+      }
+    },
+    {
+      "id": "deferred_deduction",
+      "customer": "SYNTHETIC TANGO WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9023",
+          "outstanding_amount": "23600.00"
+        },
+        {
+          "id": "SVIN/26-27/9024",
+          "outstanding_amount": "35400.00"
+        }
+      ],
+      "credits": [
+        {
+          "date": "15/10/26",
+          "reference": "SYN-DEF-A",
+          "narration": "SYNTHETIC TANGO WORKS SVIN/26-27/9023",
+          "amount": "23600.00"
+        },
+        {
+          "date": "21/10/26",
+          "reference": "SYN-DEF-B",
+          "narration": "SYNTHETIC TANGO WORKS SVIN/26-27/9024",
+          "amount": "34400.00"
+        }
+      ],
+      "expected": {
+        "status": "Review required"
+      }
+    },
+    {
+      "id": "unexplained_rent_like_balance",
+      "customer": "SYNTHETIC UNIFORM WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9025",
+          "outstanding_amount": "47200.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-RENT",
+          "narration": "SYNTHETIC UNIFORM WORKS",
+          "amount": "45900.00"
+        }
+      ],
+      "expected": {
+        "status": "Unmatched"
+      }
+    },
+    {
+      "id": "different_deduction_rates_per_invoice",
+      "customer": "SYNTHETIC MIXED WORKS",
+      "invoices": [
+        {
+          "id": "SVIN/26-27/9801",
+          "outstanding_amount": "27969.00"
+        },
+        {
+          "id": "SVIN/26-27/9802",
+          "outstanding_amount": "1298.00"
+        }
+      ],
+      "credits": [
+        {
+          "reference": "SYN-MIXED-001",
+          "narration": "SYNTHETIC MIXED WORKS",
+          "amount": "26895.60"
+        }
+      ],
+      "expected": {
+        "status": "Review required",
+        "candidate_count_at_least": 1,
+        "clear_allocations": 0
+      }
+    }
+  ],
+  "additional_acceptance_checks": [
+    "Identical uploaded files do not silently create a second accounting proposal set.",
+    "Overlapping statements detect repeated transactions; an explicit rerun does not claim prior proposals were booked.",
+    "Mixed credit/debit reference reuse is a review conflict, not automatic row removal.",
+    "All formulas and strings beginning with formula markers are treated as untrusted data; output text is literal.",
+    "Invalid dates/amounts and duplicate invoice IDs generate row-level exceptions.",
+    "Search budget exhaustion generates Search incomplete, never a falsely clear/unmatched result.",
+    "Rates and tolerance boundaries use Decimal; aggregate and per-invoice rounding differences are tested.",
+    "One invoice combination is never formed across different customers.",
+    "Unauthenticated upload and download fail; one user's run cannot be downloaded by an unauthorized user.",
+    "Uploaded sources are deleted after success/failure by default; source hashes never change.",
+    "Audit logs exclude raw account identifiers, narration, amounts and unredacted account-bearing filenames.",
+    "Run summary counts transactions once despite multiple candidate rows and overlapping exception events."
+  ]
+}

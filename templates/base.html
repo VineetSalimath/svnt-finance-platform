@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}SVNT Finance{% endblock %}</title><link rel="stylesheet" href="{% url 'stylesheet' %}"></head>
+<body><header class="topbar"><a class="brand" href="{% url 'home' %}"><span class="brandmark">S</span><span>SVNT <span class="brandlight">Finance</span></span></a><div class="account">{% if user.is_authenticated %}<span title="{{ user.username }}">{{ user.username }}</span><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="textbutton">Sign out</button></form>{% else %}<span class="private-label">Internal workspace</span>{% endif %}</div></header>
+<main>{% for message in messages %}<div class="notice error" role="alert">{{ message }}</div>{% endfor %}{% block content %}{% endblock %}</main>
+<footer>SVNT Finance Automation <span>{% block footer_text %}Internal finance workspace · Access limited to approved staff{% endblock %}</span></footer></body></html>

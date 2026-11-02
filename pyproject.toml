@@ -1,0 +1,10 @@
+[project]
+name = "svnt-finance-platform"
+version = "0.1.0"
+description = "Private, auditable receipt reconciliation for SVNT"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
