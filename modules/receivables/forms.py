@@ -9,7 +9,8 @@ from .access import tracker_users
 
 COMMON_FIELDS = ['customer','customer_code','company','project','reference','invoice_date','po_number','po_date',
     'opening_balance','balance_confirmed','balance_as_of','due_date','due_date_verified','owner','salesperson',
-    'source_salesperson','contact_name','contact_email','contact_phone','status','next_follow_up','remarks']
+    'source_salesperson','contact_name','contact_email','contact_phone','status','next_follow_up','remarks','source_status',
+    'historical_received_amount','historical_received_date']
 
 
 def suggested_due_date(invoice_date, terms):
@@ -19,14 +20,23 @@ def suggested_due_date(invoice_date, terms):
 
 class ItemForm(forms.ModelForm):
     version = forms.IntegerField(widget=forms.HiddenInput, initial=0)
+    date_change_reason = forms.CharField(required=False, label='Reason for changing due / follow-up dates',
+                                        widget=forms.Textarea(attrs={'rows':2}))
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.original_dates = {name:getattr(self.instance,name) for name in ['due_date','next_follow_up']}
         self.fields['owner'].queryset = tracker_users()
         self.fields['salesperson'].queryset = tracker_users()
         self.fields['opening_balance'].label = 'Opening remaining balance (INR)'
         self.fields['balance_confirmed'].label = 'I have verified the remaining balance and its as-of date'
         self.fields['opening_balance'].help_text = 'Import: verify the snapshot balance. Manual entry: enter the remaining balance before payments recorded here.'
+        self.fields['historical_received_amount'].label = 'Amount received before opening snapshot (INR)'
+        self.fields['historical_received_date'].label = 'Historical amount received date'
+        self.fields['source_status'].label = 'Workbook status / additional status notes'
+        for name in ['historical_received_amount','historical_received_date','tds','retention_deduction','miscellaneous_charges','miscellaneous_remarks','ld']:
+            if name in self.fields:
+                self.fields[name].help_text = 'Historical accounting information only. It does not change the remaining balance. Record new payments or balance corrections separately below the record.'
         for field in self.fields.values():
             if isinstance(field, forms.DateField): field.widget = forms.DateInput(attrs={'type':'date'})
             if isinstance(field.widget, forms.Textarea): field.widget.attrs['rows'] = 3
@@ -39,6 +49,9 @@ class ItemForm(forms.ModelForm):
 
     def clean(self):
         d = super().clean()
+        changed_dates = any(d.get(name)!=old for name,old in self.original_dates.items() if name in d)
+        if self.instance.created_at and changed_dates and not d.get('date_change_reason','').strip():
+            self.add_error('date_change_reason','Explain why the due or follow-up date changed. The previous date will be kept in history.')
         if d.get('balance_confirmed') and (d.get('opening_balance') is None or not d.get('balance_as_of')):
             raise ValidationError('A confirmed balance requires an amount and an as-of date.')
         if d.get('due_date_verified') and not d.get('due_date'):
@@ -55,7 +68,8 @@ class ItemForm(forms.ModelForm):
 class ReceivableForm(ItemForm):
     class Meta:
         model = Receivable
-        fields = COMMON_FIELDS + ['original_invoice_amount','basic_value','gst','payment_terms','po_type','wcc']
+        fields = COMMON_FIELDS + ['original_invoice_amount','basic_value','gst','payment_terms','po_type','wcc',
+                                  'tds','retention_deduction','miscellaneous_charges','miscellaneous_remarks','ld']
 
 
 class RetentionForm(ItemForm):
@@ -95,6 +109,12 @@ class FollowUpForm(forms.ModelForm):
         value = self.cleaned_data['contacted_at']
         if value > timezone.now(): raise ValidationError('Contact time cannot be in the future.')
         return value
+
+
+class RescheduleForm(forms.Form):
+    version = forms.IntegerField(widget=forms.HiddenInput)
+    next_follow_up = forms.DateField(required=False, widget=forms.DateInput(attrs={'type':'date'}))
+    reason = forms.CharField(widget=forms.Textarea(attrs={'rows':2}), label='Reason for changing the follow-up date')
 
 
 class PolicyForm(forms.ModelForm):

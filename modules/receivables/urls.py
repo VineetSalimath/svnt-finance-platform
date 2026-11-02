@@ -9,6 +9,7 @@ urlpatterns=[
     path('items/<uuid:pk>/edit/',views.edit,name='edit'),
     path('items/<uuid:pk>/payment/',views.movement,name='movement'),
     path('items/<uuid:pk>/follow-up/',views.followup,name='followup'),
+    path('items/<uuid:pk>/reschedule/',views.reschedule,name='reschedule'),
     path('items/<uuid:pk>/draft/',views.customer_draft,name='draft'),
     path('imports/',views.imports,name='imports'),
     path('imports/<uuid:pk>/',views.import_review,name='import_review'),

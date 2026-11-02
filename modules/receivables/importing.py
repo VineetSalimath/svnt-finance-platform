@@ -12,7 +12,7 @@ from django.utils import timezone
 from openpyxl import load_workbook
 from .access import allowed
 from .models import ImportBatch, ImportRow, Receivable, Retention, WorkItem
-from .services import audit
+from .services import audit, track_date_changes
 
 
 COMMON = {'Customer':'customer', 'Customer Code':'customer_code', 'Invoice No.':'reference',
@@ -20,11 +20,15 @@ COMMON = {'Customer':'customer', 'Customer Code':'customer_code', 'Invoice No.':
           'Status':'source_status', 'Remarks':'remarks'}
 AR = {**COMMON, 'Company Name':'company','Invoice Date':'invoice_date','PO Number':'po_number','PO Date':'po_date',
       'Outstanding Amount (₹)':'opening_balance','Basic Value':'basic_value','GST':'gst','Payment Terms':'payment_terms',
-      'PO Type':'po_type','Person Name':'contact_name','Mail ID':'contact_email','Contact No.':'contact_phone','WCC':'wcc'}
+      'PO Type':'po_type','Person Name':'contact_name','Mail ID':'contact_email','Contact No.':'contact_phone','WCC':'wcc',
+      'Amount Received':'historical_received_amount','Amount Received Date':'historical_received_date',
+      'TDS':'tds','Retention':'retention_deduction','Miscellaneous Charges':'miscellaneous_charges',
+      'Remarks for Misc.Charges':'miscellaneous_remarks','LD':'ld'}
 RET = {**COMMON, 'Company Code':'company','Invoice date':'invoice_date','PO No.':'po_number',
-       'Retention Amount (₹)':'opening_balance','Voucher No':'voucher_number','Voucher Date':'voucher_date','Account Name':'account_name'}
-DATE_FIELDS = {'invoice_date','po_date','due_date','next_follow_up','voucher_date'}
-MONEY_FIELDS = {'opening_balance','basic_value','gst'}
+       'Retention Amount (₹)':'opening_balance','Voucher No':'voucher_number','Voucher Date':'voucher_date','Account Name':'account_name',
+       'Amount received':'historical_received_amount','Amount received date':'historical_received_date'}
+DATE_FIELDS = {'invoice_date','po_date','due_date','next_follow_up','voucher_date','historical_received_date'}
+MONEY_FIELDS = {'opening_balance','basic_value','gst','historical_received_amount','tds','retention_deduction','miscellaneous_charges','ld'}
 
 
 def missing(v):
@@ -94,7 +98,7 @@ def parse_workbook(data):
                             if field in DATE_FIELDS: value = parse_date(value)
                             elif field in MONEY_FIELDS:
                                 amount = Decimal(str(value))
-                                if not amount.is_finite() or abs(amount)>=Decimal('100000000000000000') or amount<0: raise ValueError()
+                                if not amount.is_finite() or abs(amount)>=Decimal('100000000000000000') or amount<0 and field!='miscellaneous_charges': raise ValueError()
                                 value = str(amount.quantize(Decimal('.01'), rounding=ROUND_HALF_UP))
                             else: value = str(value).strip()
                             proposed[field] = value
@@ -185,7 +189,10 @@ def commit_import(batch, actor):
         cls = Receivable if row.kind=='receivable' else Retention
         obj = cls.objects.create(kind=row.kind,created_by=actor,**row.proposed)
         row.item=obj; row.save(update_fields=['item'])
-        audit(obj,actor,'imported',{'batch':str(batch.pk),'sheet':row.sheet,'row':row.row_number,'issues':row.issues,'review_note':row.review_note})
+        # Typed DateField values may still be strings immediately after create().
+        obj.refresh_from_db()
+        activity = audit(obj,actor,'imported',{'batch':str(batch.pk),'sheet':row.sheet,'row':row.row_number,'issues':row.issues,'review_note':row.review_note})
+        track_date_changes(obj,actor,{},'Initial unverified schedule from reviewed workbook','import',activity)
         count+=1
     audit(None,actor,'import_committed',{'batch':str(batch.pk),'records':count})
     return count

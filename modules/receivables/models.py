@@ -38,6 +38,9 @@ class WorkItem(models.Model):
     next_follow_up = models.DateField(null=True, blank=True)
     remarks = models.TextField(blank=True)
     source_status = models.TextField(blank=True)
+    historical_received_amount = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True,
+                                                      validators=[MinValueValidator(0)])
+    historical_received_date = models.DateField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now_add=True)
@@ -62,6 +65,10 @@ class WorkItem(models.Model):
             return None
         events = list(self.movements.all())
         return self.opening_balance + sum((e.amount if e.kind == 'adjustment' else -e.amount for e in events), Decimal('0'))
+
+    @property
+    def invoice_age_days(self):
+        return (timezone.localdate() - self.invoice_date).days if self.invoice_date else None
 
     @property
     def issues(self):
@@ -91,6 +98,11 @@ class Receivable(WorkItem):
     payment_terms = models.TextField(blank=True)
     po_type = models.CharField(max_length=100, blank=True)
     wcc = models.TextField(blank=True)
+    tds = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    retention_deduction = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    miscellaneous_charges = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True)
+    miscellaneous_remarks = models.TextField(blank=True)
+    ld = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
 
 
 class Retention(WorkItem):
@@ -125,6 +137,28 @@ class FollowUp(models.Model):
     next_action = models.TextField()
     next_date = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-contacted_at', '-pk']
+
+
+class DateChange(models.Model):
+    item = models.ForeignKey(WorkItem, on_delete=models.PROTECT, related_name='date_changes')
+    field = models.CharField(max_length=30, choices=[('due_date', 'Due / release date'),
+                                                   ('next_follow_up', 'Next follow-up date')])
+    previous_date = models.DateField(null=True)
+    previous_date_known = models.BooleanField(default=True)
+    new_date = models.DateField(null=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    changed_at = models.DateTimeField(default=timezone.now)
+    change_time_known = models.BooleanField(default=True)
+    reason = models.TextField()
+    source = models.CharField(max_length=30)
+    activity = models.ForeignKey('Activity', null=True, on_delete=models.PROTECT, related_name='date_changes')
+
+    class Meta:
+        ordering = ['-changed_at', '-pk']
+        constraints = [models.UniqueConstraint(fields=['activity','field'], name='one_date_change_per_activity_field')]
 
 
 class Activity(models.Model):

@@ -43,7 +43,9 @@ Amounts are fixed-precision INR values. Original invoice/retention amount is sep
 
 Remaining balance = opening snapshot + signed adjustments - payments recorded after that snapshot. Once any movement exists, the opening balance and its as-of date are locked. Correct errors with an explained adjustment. Overpayments and adjustments that would produce a negative remaining balance are rejected. Effective dates before the opening snapshot are rejected to prevent deducting historical receipts twice. Same-day payments still require the operator to check whether the snapshot already includes them. Closing requires a verified zero balance; users may explicitly reopen a record.
 
-Imported receipt, TDS, retention, LD and miscellaneous values remain in the original source snapshot. They are not invented payment events or automatically deducted from reported balances. Some workbook amounts are already net values. Verify each record before confirming its financial baseline. Do not infer original invoice amounts from the workbook's Basic/GST columns, which may be calculated from remaining balances.
+Imported receipt, TDS, retention, LD and miscellaneous values remain in the original source snapshot and are also available as editable historical accounting fields. Completing or correcting those fields creates an audit event but does not change the remaining balance. They are not invented payment events or automatically deducted from reported balances. Some workbook amounts are already net values. Verify each record before confirming its financial baseline. Do not infer original invoice amounts from the workbook's Basic/GST columns, which may be calculated from remaining balances.
+
+Every business column from both transaction sheets has an editable field, including historical amount received/date, TDS, retention deduction, miscellaneous charges and remarks, LD, contacts, PO details, WCC and workbook status notes. The record's All record fields table highlights blanks and links directly to the relevant edit field. Source serial/row numbers remain immutable import metadata. Days O/s is displayed as automatically calculated invoice age; update the invoice date to correct it. Financial balances with payment history must be corrected through audited payments/adjustments rather than rewriting the opening snapshot.
 
 ## Import procedure
 
@@ -63,6 +65,14 @@ Users enter and explicitly verify due dates. Only unambiguous terms such as `30 
 The overview filters customer, owner, assigned PM, record type, status, verified due period and overdue age. Every metric links to its underlying visible records. It reports confirmed monetary totals separately from records needing balance review. The action queue includes incomplete records even when no date-based notification can be scheduled.
 
 Log what the customer said and the next action/date after contacting them. Customer drafts use a fixed template and require the operator to verify the recipient and displayed balance. Draft creation logs actor, timestamp, recipient and content. Copying/sending happens in the operator's email client; log the actual contact afterward. There is no customer send endpoint.
+
+### Follow-up frequency and date revisions
+
+The record page displays total contacts, contacts in the last 30 days, the last contact time, days since that contact, and the average interval between contacts. These use actual contact timestamps, not the time a user entered a historical note. The contact history also shows entry timestamps and the interval since the previous contact. Histories are paginated and retained.
+
+Every due/release date and next-follow-up date set, change or removal has an append-only DateChange event with previous date, new date, actor, server timestamp, reason and source action. Changing dates through Edit requires an explanation. Logging a real follow-up uses its next-action text as the reason. Change next follow-up date is a separate action available to authorized assigned staff; rescheduling does not fabricate a customer contact or increase contact-frequency metrics. Stale submissions are rejected and roll back both date changes and history.
+
+An upgrade recovers old date revisions only where the old audit/source evidence supports them. Unknown previous dates are labelled unknown. A current date without adequate historical evidence is captured as an upgrade baseline, with its original update time explicitly unknown; baselines do not count as actual date revisions. Original import snapshots and all pre-upgrade activity events are retained.
 
 ## Server-side reminder checks
 

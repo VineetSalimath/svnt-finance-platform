@@ -16,8 +16,9 @@ from django.views.decorators.http import require_http_methods, require_POST
 from svnt.modules import module_required
 from .access import allowed, visible_items, tracker_users, ROLE_PERMISSIONS
 from .models import Receivable, Retention, ImportBatch, ReminderPolicy, Notification, Activity
-from .forms import ReceivableForm, RetentionForm, MovementForm, FollowUpForm, PolicyForm, suggested_due_date
-from .services import save_item, add_movement, add_followup, audit
+from .forms import ReceivableForm, RetentionForm, MovementForm, FollowUpForm, RescheduleForm, PolicyForm, suggested_due_date
+from .services import save_item, add_movement, add_followup, reschedule_followup, audit
+from .history import followup_summary
 from .importing import preview_import, review_rows, commit_import
 
 
@@ -89,9 +90,22 @@ def detail(request, pk):
     item=get_object_or_404(visible_items(request.user),pk=pk)
     specific=item.receivable if item.kind=='receivable' else item.retention
     suggestion=suggested_due_date(item.invoice_date,specific.payment_terms) if item.kind=='receivable' else None
+    history=followup_summary(item)
+    form_cls=ReceivableForm if item.kind=='receivable' else RetentionForm
+    field_labels={name:field.label for name,field in form_cls(instance=specific).fields.items()}
+    editable_details=[{'name':name,'label':field_labels[name],'value':getattr(specific,name)} for name in field_labels
+                      if name not in ['version','date_change_reason']]
+    for field in editable_details:
+        value=field['value']
+        field['missing']=value is None or value==''
+        if isinstance(value,bool): field['value']='Yes' if value else 'No'
     return render(request,'receivables/detail.html',context(request,item=item,specific=specific,suggestion=suggestion,
         followup_form=FollowUpForm(initial={'version':item.version,'contacted_at':timezone.localtime().strftime('%Y-%m-%dT%H:%M')}),
         movement_form=MovementForm(initial={'version':item.version,'effective_date':timezone.localdate()}),
+        reschedule_form=RescheduleForm(initial={'version':item.version,'next_follow_up':item.next_follow_up}),
+        followup_stats=history,followup_page=Paginator(history['entries'],20).get_page(request.GET.get('followup_page')),
+        date_history=Paginator(item.date_changes.select_related('actor'),30).get_page(request.GET.get('date_page')),
+        editable_details=editable_details,
         activities=Paginator(item.activities.select_related('actor'),50).get_page(request.GET.get('history_page')),source=getattr(item,'source_row',None)))
 
 
@@ -136,6 +150,20 @@ def followup(request, pk):
         try: add_followup(item,form,request.user); return redirect('receivables:detail',pk=pk)
         except ValidationError as exc: form.add_error(None,exc)
     return render(request,'receivables/form.html',context(request,form=form,title='Record customer follow-up',item=item),status=400)
+
+
+@module_required('receivables')
+@require_POST
+def reschedule(request, pk):
+    require(request.user,'followup_tracker')
+    item=get_object_or_404(visible_items(request.user),pk=pk)
+    form=RescheduleForm(request.POST)
+    if form.is_valid():
+        try:
+            reschedule_followup(item,form,request.user)
+            return redirect('receivables:detail',pk=pk)
+        except ValidationError as exc: form.add_error(None,exc)
+    return render(request,'receivables/form.html',context(request,form=form,title='Change follow-up date',item=item),status=400)
 
 
 @never_cache

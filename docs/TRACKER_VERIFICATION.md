@@ -25,3 +25,11 @@ Live Entra authentication, production server configuration, PostgreSQL concurren
 The full suite emitted one existing MSAL warning recommending `form_post`. The existing authentication flow is unchanged; its query callback and logging restrictions are documented in `MICROSOFT_SIGN_IN.md`.
 
 The GitHub synthetic test workflow uses commit-pinned official actions, following [GitHub's Python CI guidance](https://docs.github.com/en/actions/tutorials/build-and-test-code/python). It does not deploy the application or access company secrets.
+
+## Main-platform integration and follow-up history update
+
+The workbook parser maps all 28 receivable business columns and all 17 retention business columns to editable form fields. Only source serial numbers and the calculated invoice-age column remain source/derived metadata. A read-only parse of the supplied workbook still preserves 884 receivable rows, 278 retention rows and 108 reference rows.
+
+Additional synthetic tests cover editable historical accounting fields without balance changes, date-change reasons and before/after history, date removal, stale and unchanged rescheduling, assigned-user access, actual contact frequency independent of rescheduling, recovery of old history with explicit unknown values, source-field restoration on upgrade, and visibility of both authorized platform modules.
+
+After these changes, the complete local suite passed **191 tests and 15 subtests**. Django system checks and migration drift checks also passed. The existing MSAL warning remains unchanged.

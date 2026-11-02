@@ -155,7 +155,8 @@ class TrackerTests(TestCase):
         response=self.client.get(f'/receivables/imports/{batch.pk}/');assert response.status_code==200
 
     def test_review_commit_idempotency_and_no_double_subtraction(self):
-        batch=preview_import(workbook_bytes(),'synthetic.xlsx',self.admin)
+        data=workbook_bytes()
+        batch=preview_import(data,'synthetic.xlsx',self.admin)
         with self.assertRaises(ValidationError):commit_import(batch,self.admin)
         batch.refresh_from_db();assert batch.committed_at is None
         review_rows(batch,self.admin,disposition='include',note='Synthetic review; incomplete fields remain flagged')
@@ -163,7 +164,7 @@ class TrackerTests(TestCase):
         imported=Receivable.objects.get(reference='SYN-001');assert imported.balance==100
         assert not imported.balance_confirmed and imported.balance_as_of is None and imported.movements.count()==0
         with self.assertRaises(ValidationError):commit_import(batch,self.admin)
-        again=preview_import(workbook_bytes(),'synthetic.xlsx',self.admin)
+        again=preview_import(data,'synthetic.xlsx',self.admin)
         for row in again.rows.exclude(kind=''):review_rows(again,self.admin,row.pk,'include','Explicit synthetic duplicate review')
         with self.assertRaises(ValidationError):commit_import(again,self.admin)
         assert Receivable.objects.filter(reference='SYN-001').count()==1
