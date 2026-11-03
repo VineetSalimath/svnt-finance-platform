@@ -1,6 +1,8 @@
 # SVNT Finance platform
 
-This repository contains the existing Bank reconciliation module and a separate **Receivables and retention** tracker. Both use the platform's Django accounts, Microsoft Entra identity links, and explicit module permissions.
+This repository contains three modules: **Receivables and retention**, **Bank reconciliation**, and **Pending billing**. They share the platform's Django accounts and Microsoft Entra sign-in, with separate module permissions and data models. Active platform superusers see all three modules on Finance home; ordinary users see only explicitly assigned modules.
+
+Pending Billing tracks supply billing for both Supply and SITC projects. It has reviewed workbook imports, provisional and verified balances, explicit Receivables invoice allocations, follow-ups and an internal reminder queue. Service PO amounts are reference only. See the [Pending Billing guide](docs/PENDING_BILLING.md).
 
 The tracker supports shared records, role-based access, manual entry and edits, assignments, partial payments and adjustments, customer follow-up history, reviewed workbook imports, traceable dashboard totals, an internal action queue, and server-side reminder checks. Imported financial balances and dates require verification. Customer email drafts can be reviewed and copied; the application never automatically sends customer payment demands.
 

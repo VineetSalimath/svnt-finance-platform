@@ -63,7 +63,11 @@ An authenticated user without assigned modules sees a clear empty state. Direct 
 4. Keep module-specific configuration out of shared platform startup so a bad module configuration does not prevent users opening Finance home.
 5. Add tests for permission denial, user isolation, navigation and the module's calculations/workflow. Introduce its recent activity only when its ownership/access checks are implemented.
 
-The home page lists Bank reconciliation and Receivables and retention only when the signed-in user has their respective module permission. The tracker owns a separate Django app at `modules/receivables/` and separate tables. Its shared-record role policy differs from reconciliation's per-user runs. See [tracker operations](RECEIVABLES.md).
+The home page lists Receivables and retention, Bank reconciliation and Pending billing when the signed-in user has their respective permissions. Active Django superusers have all three automatically. Module administrator roles do not confer platform superuser access or access to unrelated modules.
+
+Receivables owns `modules/receivables/`; Pending Billing owns `modules/pending_billing/` at `/pending-billing/`. Each has separate tables, permissions and jobs. Their shared-record role policies differ from reconciliation's per-user runs. Pending Billing reads existing invoices through its narrow `receivables_gateway.py` and stores allocations in its own tables, leaving Receivables calculations unchanged. See [tracker operations](RECEIVABLES.md) and [Pending Billing operations](PENDING_BILLING.md).
+
+After updating source, back up the platform database, run `python manage.py migrate --noinput` and restart the existing platform launcher. Continue using existing platform accounts and Microsoft sign-in. Do not replace the platform database with a test database. Test-account credentials, sample records and workbook imports are not transferred by code integration.
 
 ## Development and production
 

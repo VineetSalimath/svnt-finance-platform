@@ -1,0 +1,250 @@
+from datetime import date, timedelta
+from decimal import Decimal
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
+from django.db import IntegrityError
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods, require_POST
+from svnt.modules import module_required
+from .access import allowed, require, visible_scopes, users
+from .models import Scope, Allocation, ImportBatch, ReminderPolicy, Notification
+from .forms import ScopeForm, FollowUpForm, AdjustmentForm, LinkForm, ReasonForm, PolicyForm
+from . import services, importing, receivables_gateway as gateway
+from .presentation import prepare, summary, total_known
+
+
+def context(request, **kwargs):
+    return dict(can_manage=allowed(request.user, 'manage'), can_followup=allowed(request.user, 'followup'),
+                can_admin=allowed(request.user, 'admin'), **kwargs)
+
+
+def error_message(exc):
+    return '; '.join(exc.messages) if isinstance(exc, ValidationError) else 'A concurrent or duplicate change was rejected. Reload and review the latest records.'
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET'])
+def dashboard(request):
+    params = request.GET
+    qs = visible_scopes(request.user)
+    sample_count = qs.filter(is_sample=True).count()
+    if params.get('include_samples') != '1': qs = qs.filter(is_sample=False)
+    if params.get('q'):
+        q = params['q'].strip()
+        qs = qs.filter(Q(project_no__icontains=q) | Q(project_name__icontains=q) | Q(customer__icontains=q) | Q(customer_po_number__icontains=q))
+    dimensions = [('project_type', 'Type'), ('financial_year', 'Financial year'), ('effective_salesperson', 'Salesperson'),
+                  ('display_status', 'Status'), ('customer', 'Customer'), ('blocker', 'Blocker')]
+    for field, _ in dimensions:
+        if field not in ['effective_salesperson', 'display_status'] and field in params and not (field == 'project_type' and params[field] == 'all'):
+            qs = qs.filter(**{field: params[field]})
+    if params.get('owner', '').isdigit(): qs = qs.filter(owner_id=params['owner'])
+    today = timezone.localdate()
+    policy = ReminderPolicy.objects.filter(pk=1).first()
+    stale_days = policy.stale_days if policy else 14
+    rows = [prepare(r) for r in qs]
+    for field in ['effective_salesperson', 'display_status']:
+        if field in params: rows = [r for r in rows if getattr(r, field) == params[field]]
+    def active(r): return r.status != 'closed' and not r.closure_needs_review
+    predicates = {
+        'needs_update': ('Stale follow-ups', lambda r: active(r) and r.last_follow_up and r.last_follow_up < today-timedelta(days=stale_days)),
+        'overdue_billing': ('Billing overdue', lambda r: active(r) and r.expected_billing_date and r.expected_billing_date < today),
+        'upcoming_billing': ('Billing in 7 days', lambda r: active(r) and r.expected_billing_date and today <= r.expected_billing_date <= today+timedelta(days=7)),
+        'overdue_followup': ('Follow-up overdue', lambda r: active(r) and r.next_follow_up and r.next_follow_up < today),
+        'upcoming_followup': ('Follow-up in 7 days', lambda r: active(r) and r.next_follow_up and today <= r.next_follow_up <= today+timedelta(days=7)),
+        'blocked': ('Blocked / on hold', lambda r: active(r) and (r.status in ['blocked', 'on_hold'] or bool(r.blocker))),
+        'missing_po': ('Missing customer PO', lambda r: not r.customer_po_number),
+        'missing_owner': ('Missing owner', lambda r: not r.owner_id),
+        'missing_status': ('Missing status', lambda r: not r.status and not r.source_status),
+        'missing_followup': ('Missing next follow-up', lambda r: not r.next_follow_up),
+        'closure_review': ('Closure needs review', lambda r: r.closure_needs_review),
+        'duplicates': ('Possible duplicate rows', lambda r: r.duplicate_review),
+        'balance_review': ('Balance discrepancies', lambda r: r.balance_review),
+        'unverified': ('Unverified billing records', lambda r: any(not c['verified'] for c in r.billing_components)),
+    }
+    quality_keys = {'missing_po','missing_owner','missing_status','missing_followup','closure_review','duplicates','balance_review','unverified'}
+    cards = []
+    for key, (label, predicate) in predicates.items():
+        query = params.copy(); query['queue'] = key; query.pop('page', None)
+        cards.append(dict(key=key, label=label, count=sum(bool(predicate(r)) for r in rows), url='?'+query.urlencode(), quality=key in quality_keys))
+    selected = params.get('queue')
+    if selected in predicates: rows = [r for r in rows if predicates[selected][1](r)]
+    rows.sort(key=lambda r: (r.calculated_pending is None, -(r.calculated_pending or Decimal('0')), r.project_no, str(r.pk)))
+    period_from, period_to = None, None
+    period_valid = True
+    try:
+        period_from = date.fromisoformat(params['period_from']) if params.get('period_from') else today.replace(day=1)
+        period_to = date.fromisoformat(params['period_to']) if params.get('period_to') else today
+        if period_from > period_to: raise ValueError()
+    except ValueError:
+        period_valid = False; messages.error(request, 'Invalid invoice period. Enter a valid start and end date.')
+    allocations = Allocation.objects.filter(active=True, component='supply', scope_id__in=[r.pk for r in rows]).select_related('invoice', 'scope').order_by('-invoice__invoice_date', '-pk')
+    allocations = allocations.filter(invoice__invoice_date__range=(period_from, period_to)) if period_valid else allocations.none()
+    total_invoiced = sum((a.amount for a in allocations), Decimal('0'))
+    component_summaries = [summary(rows, 'supply')]
+    totals = {s['key']: s['verified'] or Decimal('0') for s in component_summaries}
+    unknown = sum(not c['verified'] or c['balance'] is None for r in rows for c in r.billing_components)
+    source_rows = [r for r in rows if getattr(r, 'source_row', None)]
+    source_total = total_known(r.source_pending_supply for r in source_rows)
+    comparable_rows = [r for r in source_rows if r.source_pending_supply is not None and r.billing_components[0]['balance'] is not None]
+    source_difference = sum((r.billing_components[0]['balance']-r.source_pending_supply for r in comparable_rows), Decimal('0')) if comparable_rows else None
+    groups = []
+    for field, label in dimensions:
+        buckets = {}
+        for row in rows:
+            value = getattr(row, field)
+            bucket = buckets.setdefault(value, {'value': value or 'Missing', 'count': 0, 'supply_values': [], 'verified_values': [], 'unknown': 0})
+            bucket['count'] += 1
+            for c in row.billing_components:
+                bucket[c['key']+'_values'].append(c['balance'])
+                if c['verified']: bucket['verified_values'].append(c['balance'])
+                if c['balance'] is None: bucket['unknown'] += 1
+        for value, bucket in buckets.items():
+            query = params.copy(); query[field] = value; query.pop('page', None)
+            bucket['url'] = '?'+query.urlencode()
+            bucket.update(supply=total_known(bucket['supply_values']), verified=total_known(bucket['verified_values']))
+        groups.append({'label': label, 'buckets': sorted(buckets.values(), key=lambda x: x['supply'] or Decimal('0'), reverse=True)})
+    query = params.copy(); query.pop('page', None)
+    return render(request, 'pending_billing/dashboard.html', context(request, page=Paginator(rows, 40).get_page(params.get('page')),
+        page_query=query.urlencode(), cards=cards, action_cards=[c for c in cards if not c['quality']], quality_cards=[c for c in cards if c['quality']],
+        count=len(rows), totals=totals, total=sum(totals.values()), unknown=unknown, component_summaries=component_summaries,
+        source_total=source_total, source_count=len(source_rows), source_known_count=sum(r.source_pending_supply is not None for r in source_rows),
+        source_difference=source_difference, source_comparison_count=len(comparable_rows), source_comparison_excluded=len(source_rows)-len(comparable_rows),
+        sample_count=sample_count, duplicate_count=sum(r.duplicate_review for r in rows),
+        selected_label=predicates[selected][0] if selected in predicates else 'All billing records',
+        groups=groups, params=params, as_of=timezone.now(), users=users(), period_from=period_from, period_to=period_to,
+        total_invoiced=total_invoiced, invoice_page=Paginator(allocations, 40).get_page(params.get('invoice_page')),
+        last_updated=max((r.updated_at for r in rows), default=None)))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET'])
+def detail(request, pk):
+    scope = get_object_or_404(visible_scopes(request.user), pk=pk)
+    allocations = list(scope.allocations.select_related('invoice__receivable'))
+    for allocation in allocations:
+        try: allocation.source_changed = any(getattr(allocation.invoice,k) != v for k,v in gateway.snapshot(allocation.invoice.receivable).items())
+        except ValidationError: allocation.source_changed = True
+        allocation.can_view_receivable = gateway.invoices(request.user).filter(pk=allocation.invoice.receivable_id).exists()
+    return render(request, 'pending_billing/detail.html', context(request, scope=scope, allocations=allocations,
+        fields=[(field.label, getattr(scope, key)) for key,field in ScopeForm(instance=scope).fields.items() if key not in ['version','reason']],
+        source=getattr(scope, 'source_row', None),
+        history=Paginator(scope.audit.select_related('actor'), 30).get_page(request.GET.get('history_page')),
+        followups=Paginator(scope.followups.select_related('actor'), 20).get_page(request.GET.get('followup_page'))))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def edit(request, pk=None):
+    require(request.user, 'manage')
+    scope = get_object_or_404(visible_scopes(request.user), pk=pk) if pk else None
+    form = ScopeForm(request.POST or None, instance=scope)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            result = services.save_scope(form, request.user, scope)
+            return redirect('pending_billing:detail', pk=result.pk)
+        except (ValidationError, IntegrityError) as exc: form.add_error(None, error_message(exc))
+    return render(request, 'pending_billing/form.html', context(request, form=form, scope=scope, title='Edit billing scope' if pk else 'Add billing scope'))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def action(request, pk, kind):
+    require(request.user, 'followup' if kind == 'followup' else 'manage')
+    scope = get_object_or_404(visible_scopes(request.user), pk=pk)
+    cls, handler, title = {'followup': (FollowUpForm, services.add_followup, 'Log internal follow-up'),
+        'adjustment': (AdjustmentForm, services.add_adjustment, 'Adjust billing scope / short closure'),
+        'link': (LinkForm, services.link_invoice, 'Link Receivables invoice')}[kind]
+    initial = {'version': scope.version, 'followed_up_on': timezone.localdate(), 'effective_date': timezone.localdate()}
+    form = cls(request.POST or None, initial=initial, **({'user': request.user} if kind == 'link' else {}))
+    if request.method == 'POST' and form.is_valid():
+        try:
+            handler(scope, form, request.user)
+            return redirect('pending_billing:detail', pk=scope.pk)
+        except (ValidationError, IntegrityError) as exc: form.add_error(None, error_message(exc))
+    return render(request, 'pending_billing/form.html', context(request, form=form, scope=scope, title=title, link_mode=kind == 'link',
+        candidates=gateway.candidates(request.user, scope) if kind == 'link' else [],
+        can_create_receivable=request.user.has_perm('receivables.manage_tracker') and request.user.has_perm('receivables.access_tracker')))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def reverse_link(request, pk, allocation_id):
+    require(request.user, 'manage')
+    scope = get_object_or_404(visible_scopes(request.user), pk=pk)
+    allocation = get_object_or_404(Allocation, pk=allocation_id, scope=scope)
+    form = ReasonForm(request.POST or None, initial={'version': scope.version})
+    if request.method == 'POST' and form.is_valid():
+        try:
+            services.void_allocation(scope, allocation, form, request.user)
+            return redirect('pending_billing:detail', pk=scope.pk)
+        except (ValidationError, IntegrityError) as exc: form.add_error(None, error_message(exc))
+    return render(request, 'pending_billing/form.html', context(request, form=form, scope=scope, title='Reverse invoice allocation', allocation=allocation))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def imports(request):
+    require(request.user, 'manage')
+    if request.method == 'POST':
+        file = request.FILES.get('workbook')
+        try:
+            if not file: raise ValidationError('Choose an XLSX workbook.')
+            if file.size > 10*1024*1024: raise ValidationError('Workbook exceeds 10 MB.')
+            batch = importing.preview_import(file.read(), file.name, request.user)
+            return redirect('pending_billing:import_review', pk=batch.pk)
+        except (ValidationError, IntegrityError) as exc: messages.error(request, error_message(exc))
+    return render(request, 'pending_billing/imports.html', context(request, batches=ImportBatch.objects.order_by('-created_at')[:50]))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def import_review(request, pk):
+    require(request.user, 'manage')
+    batch = get_object_or_404(ImportBatch, pk=pk)
+    if request.method == 'POST':
+        try:
+            if request.POST.get('action') == 'commit':
+                count = importing.commit_import(batch, request.user)
+                messages.success(request, f'{count} new unverified scopes created. Existing scopes were not changed.')
+            else:
+                row = get_object_or_404(batch.rows, pk=request.POST.get('row_id'))
+                importing.review_row(batch, row.pk, request.POST.get('decision'), request.POST.get('note',''), request.user)
+            return redirect(request.get_full_path())
+        except (ValidationError, IntegrityError) as exc: messages.error(request, error_message(exc))
+    return render(request, 'pending_billing/import_review.html', context(request, batch=batch,
+        page=Paginator(batch.rows.all(), 20).get_page(request.GET.get('page')), pending=batch.rows.filter(decision='pending').count()))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def settings_view(request):
+    require(request.user, 'admin')
+    policy = ReminderPolicy.objects.filter(pk=1).first() or ReminderPolicy(pk=1)
+    form = PolicyForm(request.POST or None, instance=policy)
+    if request.method == 'POST' and form.is_valid():
+        from django.db import transaction
+        with transaction.atomic():
+            form.save()
+            services.audit(None, request.user, 'reminder_policy_changed', form.cleaned_data)
+        return redirect('pending_billing:settings')
+    return render(request, 'pending_billing/form.html', context(request, form=form, title='Internal reminder settings', settings_mode=True))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET'])
+def notifications(request):
+    notices = Notification.objects.filter(recipient=request.user, scope__in=visible_scopes(request.user)).select_related('scope').order_by('-scheduled_date', '-pk')
+    return render(request, 'pending_billing/notifications.html', context(request, page=Paginator(notices, 40).get_page(request.GET.get('page'))))

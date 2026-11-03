@@ -1,0 +1,241 @@
+import uuid
+from datetime import timedelta
+from decimal import Decimal
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.utils import timezone
+
+ZERO = Decimal('0')
+COMPONENTS = [('supply', 'Supply'), ('service', 'Service')]
+
+
+class Scope(models.Model):
+    """One billing scope for one customer PO; project references may repeat."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    is_sample = models.BooleanField(default=False, editable=False)
+    project_no = models.CharField(max_length=180, blank=True, db_index=True)
+    financial_year = models.CharField(max_length=30, blank=True)
+    company = models.CharField(max_length=160, blank=True)
+    customer = models.CharField(max_length=240, blank=True)
+    customer_po_number = models.CharField(max_length=240, blank=True, db_index=True)
+    po_date = models.DateField(null=True, blank=True)
+    project_name = models.CharField(max_length=500, blank=True)
+    project_type = models.CharField(max_length=10, choices=[('supply', 'Supply'), ('sitc', 'SITC')], default='supply')
+    supply_po = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    service_po = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    opening_supply_billed = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    opening_service_billed = models.DecimalField(max_digits=19, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    supply_verified = models.BooleanField(default=False)
+    service_verified = models.BooleanField(default=False)
+    opening_as_of = models.DateField(null=True, blank=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='pending_owned')
+    salesperson = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='pending_sales')
+    source_salesperson = models.CharField(max_length=200, blank=True)
+    source_followup_person = models.CharField(max_length=200, blank=True)
+    status = models.CharField(max_length=20, blank=True, choices=[('open', 'Open'), ('on_hold', 'On hold'), ('blocked', 'Blocked'), ('closed', 'Closed')])
+    source_status = models.CharField(max_length=200, blank=True)
+    blocker = models.CharField(max_length=240, blank=True)
+    last_follow_up = models.DateField(null=True, blank=True)
+    last_outcome = models.TextField(blank=True)
+    next_follow_up = models.DateField(null=True, blank=True)
+    expected_billing_date = models.DateField(null=True, blank=True)
+    remarks = models.TextField(blank=True)
+    pm_remarks = models.TextField(blank=True)
+    version = models.PositiveIntegerField(default=1)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-updated_at', 'id']
+        permissions = [(f'{p}_pending', label) for p, label in [
+            ('access', 'Access pending billing'), ('view_all', 'View all pending billing'),
+            ('manage', 'Manage pending billing and imports'), ('followup', 'Log pending billing follow-ups'),
+            ('admin', 'Manage pending billing reminder settings')]]
+        indexes = [models.Index(fields=['status', 'next_follow_up']), models.Index(fields=['expected_billing_date'])]
+        constraints = [models.CheckConstraint(condition=models.Q(**{f'{f}__gte': 0}) | models.Q(**{f'{f}__isnull': True}),
+                       name=f'pending_{f}_nonnegative') for f in ['supply_po', 'service_po', 'opening_supply_billed', 'opening_service_billed']]
+
+    @property
+    def components(self):
+        result = []
+        allocations = [a for a in self.allocations.all() if a.active]
+        adjustments = list(self.adjustments.all())
+        # This tracker covers supply billing for both Supply and SITC projects.
+        # Service fields/history are retained as reference, never included here.
+        for key, label in COMPONENTS[:1]:
+            po = getattr(self, key + '_po')
+            opening = getattr(self, 'opening_' + key + '_billed')
+            linked = sum((a.amount for a in allocations if a.component == key), ZERO)
+            replaced = sum((a.amount for a in allocations if a.component == key and a.replaces_opening), ZERO)
+            delta = sum((a.amount for a in adjustments if a.component == key), ZERO)
+            billed = None if opening is None else opening + linked - replaced
+            balance = None if po is None or billed is None else po + delta - billed
+            result.append(dict(key=key, label=label, po=po, opening=opening, linked=linked, replaced=replaced,
+                               unlinked_opening=None if opening is None else opening-replaced, adjustments=delta,
+                               billed=billed, balance=balance, verified=getattr(self, key + '_verified')))
+        return result
+
+    @property
+    def effective_salesperson(self):
+        return self.salesperson.get_username() if self.salesperson_id else self.source_salesperson
+
+    @property
+    def closure_needs_review(self):
+        return self.status != 'closed' and self.source_status.strip().casefold() in ['completed', 'short closed']
+
+    @property
+    def display_status(self):
+        if self.status:
+            return self.get_status_display()
+        return self.source_status or 'Status missing'
+
+    @property
+    def total_po(self):
+        values = [self.supply_po, self.service_po] if self.project_type == 'sitc' else [self.supply_po]
+        return None if any(v is None for v in values) else sum(values, ZERO)
+
+    @property
+    def known_pending(self):
+        return sum((c['balance'] for c in self.components if c['verified'] and c['balance'] is not None), ZERO)
+
+    @property
+    def issues(self):
+        issues = []
+        for field, label in [('customer', 'customer'), ('customer_po_number', 'Customer PO Number'), ('owner_id', 'internal owner'),
+                             ('next_follow_up', 'next follow-up date')]:
+            if not getattr(self, field): issues.append('Missing ' + label)
+        if not self.status and not self.source_status: issues.append('Missing status')
+        if self.closure_needs_review: issues.append('Closure needs review')
+        if not self.last_follow_up or not self.last_outcome: issues.append('Follow-up details missing')
+        for c in self.components:
+            if not c['verified'] or c['balance'] is None: issues.append(c['label'] + ' balance needs verification')
+            if c['balance'] is not None and c['balance'] < 0: issues.append(c['label'] + ' is overbilled')
+        return issues
+
+    def needs_update(self, stale_days=14):
+        return self.status != 'closed' and (bool(self.issues) or self.last_follow_up < timezone.localdate()-timedelta(days=stale_days)
+                or bool(self.next_follow_up and self.next_follow_up <= timezone.localdate()))
+
+
+class InvoiceLink(models.Model):
+    """Read-only snapshot of an existing Receivables invoice, never a collection ledger."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    receivable = models.OneToOneField('receivables.Receivable', on_delete=models.PROTECT, related_name='pending_billing_link')
+    identity_key = models.CharField(max_length=64, unique=True)
+    invoice_number = models.CharField(max_length=180)
+    invoice_date = models.DateField()
+    basic_value = models.DecimalField(max_digits=19, decimal_places=2)
+    company = models.CharField(max_length=160)
+    customer = models.CharField(max_length=240)
+    po_number = models.CharField(max_length=240)
+    version = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class Allocation(models.Model):
+    invoice = models.ForeignKey(InvoiceLink, on_delete=models.PROTECT, related_name='allocations')
+    scope = models.ForeignKey(Scope, on_delete=models.PROTECT, related_name='allocations')
+    component = models.CharField(max_length=10, choices=COMPONENTS)
+    amount = models.DecimalField(max_digits=19, decimal_places=2)
+    replaces_opening = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
+    reason = models.TextField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    voided_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(amount__gt=0), name='pending_allocation_positive'),
+            models.UniqueConstraint(fields=['invoice', 'scope', 'component'], condition=models.Q(active=True), name='pending_active_allocation_unique')]
+
+
+class Adjustment(models.Model):
+    scope = models.ForeignKey(Scope, on_delete=models.PROTECT, related_name='adjustments')
+    component = models.CharField(max_length=10, choices=COMPONENTS)
+    amount = models.DecimalField(max_digits=19, decimal_places=2)
+    effective_date = models.DateField()
+    reason = models.TextField()
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class FollowUp(models.Model):
+    scope = models.ForeignKey(Scope, on_delete=models.PROTECT, related_name='followups')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    followed_up_on = models.DateField()
+    outcome = models.TextField()
+    blocker = models.CharField(max_length=240, blank=True)
+    next_action = models.TextField()
+    next_date = models.DateField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-followed_up_on', '-pk']
+
+
+class Audit(models.Model):
+    scope = models.ForeignKey(Scope, null=True, on_delete=models.PROTECT, related_name='audit')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+")
+    action = models.CharField(max_length=60)
+    details = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-pk']
+
+
+class ImportBatch(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    filename = models.CharField(max_length=240)
+    sha256 = models.CharField(max_length=64, db_index=True)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    mappings = models.JSONField(default=dict)
+    warnings = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    committed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['sha256'], condition=models.Q(committed_at__isnull=False), name='pending_committed_workbook_unique')]
+
+
+class ImportRow(models.Model):
+    batch = models.ForeignKey(ImportBatch, on_delete=models.PROTECT, related_name='rows')
+    sheet = models.CharField(max_length=100)
+    row_number = models.PositiveIntegerField()
+    raw = models.JSONField(default=dict)
+    proposed = models.JSONField(default=dict)
+    issues = models.JSONField(default=list)
+    decision = models.CharField(max_length=12, default='pending', choices=[('pending', 'Pending'), ('include', 'Include'), ('exclude', 'Exclude')])
+    review_note = models.TextField(blank=True)
+    scope = models.OneToOneField(Scope, null=True, on_delete=models.PROTECT, related_name='source_row')
+
+    @property
+    def current_issues(self):
+        # Keep original audit/provenance intact while retiring the earlier scope assumption.
+        return [issue for issue in self.issues if issue != 'Service invoice history absent; service pending remains unknown']
+
+    class Meta:
+        ordering = ['sheet', 'row_number']
+        constraints = [models.UniqueConstraint(fields=['batch', 'sheet', 'row_number'], name='pending_source_row_unique')]
+
+
+class ReminderPolicy(models.Model):
+    enabled = models.BooleanField(default=False)
+    before_days = models.PositiveIntegerField(default=7)
+    repeat_days = models.PositiveIntegerField(default=7, validators=[MinValueValidator(1)])
+    stale_days = models.PositiveIntegerField(default=14, validators=[MinValueValidator(1)])
+
+
+class Notification(models.Model):
+    scope = models.ForeignKey(Scope, on_delete=models.PROTECT, related_name='notifications')
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    scheduled_date = models.DateField()
+    reason = models.TextField()
+    status = models.CharField(max_length=20, default='available')
+    attempted_at = models.DateTimeField(default=timezone.now)
+    result = models.CharField(max_length=240, default='Available internally. External delivery is not configured.')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['scope', 'recipient', 'scheduled_date'], name='pending_notice_daily_unique')]

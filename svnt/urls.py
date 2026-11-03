@@ -4,6 +4,7 @@ from webapp import entra
 from modules.bank_reconciliation import views as reconciliation_views
 
 urlpatterns = [
+    path('pending-billing/', include('modules.pending_billing.urls')),
     path('receivables/', include('modules.receivables.urls')),
     path('', views.home, name='home'),
     path('login/', views.sign_in, name='login'),

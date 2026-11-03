@@ -33,7 +33,8 @@ INSTALLED_APPS = [
     'django.contrib.sessions', 
     'django.contrib.messages', 
     'webapp',
-    'modules.receivables.apps.ReceivablesConfig'
+    'modules.receivables.apps.ReceivablesConfig',
+    'modules.pending_billing.apps.PendingBillingConfig',
 ]
 
 MIDDLEWARE = [

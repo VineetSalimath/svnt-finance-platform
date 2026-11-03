@@ -15,6 +15,9 @@ class FinanceModule:
 
 
 MODULES = (
+    FinanceModule('pending_billing', 'Pending billing',
+                  'Track pending supply billing for Supply and SITC projects, blockers and internal follow-ups.',
+                  'pending_billing:dashboard', 'pending_billing.access_pending'),
     FinanceModule('receivables', 'Receivables and retention',
                   'Manage balances, assignments and customer follow-ups.',
                   'receivables:dashboard', 'receivables.access_tracker'),
