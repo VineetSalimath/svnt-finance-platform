@@ -216,14 +216,30 @@ def import_review(request, pk):
         try:
             if request.POST.get('action') == 'commit':
                 count = importing.commit_import(batch, request.user)
-                messages.success(request, f'{count} new unverified scopes created. Existing scopes were not changed.')
+                updated = sum(bool(row.plan.get('target')) for row in batch.rows.filter(decision='include'))
+                messages.success(request, f'Import applied: {count-updated} records created, {updated} records updated. New or changed financial values remain unverified.')
+                return redirect('pending_billing:dashboard')
+            elif request.POST.get('action') == 'approve_valid':
+                count = importing.approve_valid_rows(batch, request.user)
+                messages.success(request, f'{count} valid rows approved. Review the remaining issues, then apply the import.')
+                return redirect(request.path+'?view=issues')
+            elif request.POST.get('action') == 'refresh':
+                importing.refresh_review(batch, request.user)
+                messages.success(request, 'Validation refreshed. Previous decisions were cleared so you can review the current changes.')
             else:
                 row = get_object_or_404(batch.rows, pk=request.POST.get('row_id'))
                 importing.review_row(batch, row.pk, request.POST.get('decision'), request.POST.get('note',''), request.user)
             return redirect(request.get_full_path())
         except (ValidationError, IntegrityError) as exc: messages.error(request, error_message(exc))
+    rows = list(batch.rows.all())
+    pending_rows = [row for row in rows if row.decision == 'pending']
+    selected_view = request.GET.get('view', 'issues')
+    shown = rows if selected_view == 'all' or batch.committed_at else [row for row in pending_rows if not row.bulk_eligible]
     return render(request, 'pending_billing/import_review.html', context(request, batch=batch,
-        page=Paginator(batch.rows.all(), 20).get_page(request.GET.get('page')), pending=batch.rows.filter(decision='pending').count()))
+        page=Paginator(shown, 20).get_page(request.GET.get('page')), pending=len(pending_rows), selected_view=selected_view,
+        valid_count=sum(row.bulk_eligible for row in pending_rows), issue_count=sum(not row.bulk_eligible for row in pending_rows),
+        approved_count=sum(row.decision == 'include' for row in rows), needs_refresh=any(not row.plan for row in rows),
+        update_count=sum(bool(row.plan.get('target')) for row in rows), create_count=sum(row.plan.get('action') == 'create' and not row.plan.get('blocked') for row in rows)))
 
 
 @never_cache

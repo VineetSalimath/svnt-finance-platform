@@ -218,14 +218,18 @@ class PendingBillingTests(TestCase):
         self.assertNotIn('opening_service_billed',rows[2]['proposed'])
         self.assertEqual(rows[0]['raw']['6']['value'],50)
 
-    def test_import_review_commit_and_repeat_never_overwrite(self):
+    def test_import_review_commit_rejects_duplicate_rows_and_repeat(self):
         before=self.scope.remarks
         workbook=sample_workbook()
         batch=preview_import(workbook,'sample.xlsx',self.admin)
         with self.assertRaises(ValidationError):commit_import(batch,self.admin)
         for row in batch.rows.all():review_row(batch,row.pk,'include','Reviewed as separate scope; balances to verify',self.admin)
-        self.assertEqual(commit_import(batch,self.admin),3)
-        self.assertEqual(Scope.objects.count(),4)
+        with self.assertRaisesMessage(ValidationError, 'Two included rows'):
+            commit_import(batch,self.admin)
+        duplicate = batch.rows.get(sheet='Supply Project List', row_number=3)
+        review_row(batch,duplicate.pk,'exclude','Duplicate identity; correct source before inclusion',self.admin)
+        self.assertEqual(commit_import(batch,self.admin),2)
+        self.assertEqual(Scope.objects.count(),3)
         self.scope.refresh_from_db();self.assertEqual(self.scope.remarks,before)
         imported=batch.rows.filter(scope__project_type='sitc').get().scope
         self.assertEqual(len(imported.components),1);self.assertEqual(imported.service_po,50);self.assertEqual(imported.known_pending,0)

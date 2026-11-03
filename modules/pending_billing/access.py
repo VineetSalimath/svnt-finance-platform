@@ -20,7 +20,7 @@ def require(user, permission):
 
 
 def visible_scopes(user):
-    qs = Scope.objects.select_related('owner', 'salesperson', 'source_row').prefetch_related('allocations__invoice', 'adjustments')
+    qs = Scope.objects.select_related('owner', 'salesperson').prefetch_related('source_rows__batch', 'allocations__invoice', 'adjustments')
     if not allowed(user): return qs.none()
     if allowed(user, 'view_all') or allowed(user, 'manage') or allowed(user, 'admin'): return qs
     return qs.filter(Q(owner=user) | Q(salesperson=user))

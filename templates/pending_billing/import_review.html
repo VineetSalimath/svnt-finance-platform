@@ -1,3 +1,43 @@
-{% extends 'pending_billing/base.html' %}{% block pending_content %}<h1>Review {{ batch.filename }}</h1><p>{{ batch.rows.count }} detail rows · {{ pending }} awaiting decision · Batch {{ batch.pk }}</p><section class="card"><h2>Sheets and mappings</h2>{% for sheet,mapping in batch.mappings.items %}<details><summary>{{ sheet }}</summary><table><tr><th>Column</th><th>Source header</th><th>Destination</th></tr>{% for c in mapping %}<tr><td>{{ c.column }}</td><td>{{ c.header }}</td><td>{{ c.field }}</td></tr>{% endfor %}</table></details>{% endfor %}{% for warning in batch.warnings %}<p class="small">{{ warning }}</p>{% endfor %}</section>
-{% for row in page %}<section class="card"><h2>{{ row.sheet }} · row {{ row.row_number }} · {{ row.proposed.project_no|default:'Project missing' }}</h2><p>{{ row.proposed.customer }} · {{ row.proposed.project_name }}</p><p>Supply PO {{ row.proposed.supply_po|default:'Unknown' }} · Opening supply billed {{ row.proposed.opening_supply_billed|default:'Unknown' }} · Service PO (reference) {{ row.proposed.service_po|default:'Unknown' }}</p><ul>{% for issue in row.current_issues %}<li>{{ issue }}</li>{% endfor %}</ul><details><summary>Proposed record and original cells</summary><pre>{{ row.proposed }}</pre><pre>{{ row.raw }}</pre></details>{% if batch.committed_at %}<p>{{ row.decision }} · {{ row.review_note }}{% if row.scope_id %} · <a href="{% url 'pending_billing:detail' row.scope_id %}">Open scope</a>{% endif %}</p>{% else %}<form method="post">{% csrf_token %}<input type="hidden" name="row_id" value="{{ row.pk }}"><label>Decision<select name="decision"><option value="pending" {% if row.decision == 'pending' %}selected{% endif %}>Pending review</option><option value="include" {% if row.decision == 'include' %}selected{% endif %}>Include as a new unverified scope</option><option value="exclude" {% if row.decision == 'exclude' %}selected{% endif %}>Exclude</option></select></label><label>Decision reason / duplicate review<textarea name="note" rows="2">{{ row.review_note }}</textarea></label><button>Save row decision</button></form>{% endif %}</section>{% endfor %}
-<div class="pager">{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a>{% endif %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next</a>{% endif %}</div>{% if not batch.committed_at %}<section class="card"><h2>Commit reviewed import</h2><p>All rows require a decision. Included rows remain unverified until the opening values and as-of date are confirmed in each scope.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="commit"><button {% if pending %}disabled{% endif %}>Create reviewed scopes</button></form></section>{% endif %}{% endblock %}
+{% extends 'pending_billing/base.html' %}
+{% block pending_content %}
+<h1>Review {{ batch.filename }}</h1>
+<p>{{ batch.rows.count }} detail rows · {{ approved_count }} approved · {{ pending }} awaiting decision</p>
+<section class="card">
+  <h2>{{ create_count }} new records · {{ update_count }} matched updates</h2>
+  <p>Matching uses project type, company, customer, Project No and Customer PO Number. A missing PO can be added to a uniquely matched project. Ambiguous matches must be corrected before inclusion.</p>
+  <p>Owner assignments, follow-up history and platform status are preserved. Blank workbook cells do not erase existing values. New or changed financial values remain provisional until opening values and their as-of date are verified.</p>
+  {% if not batch.committed_at %}
+    {% if needs_refresh %}<p>This preview was created before update matching was available. Refresh validation first.</p>{% endif %}
+    <p><strong>{{ valid_count }} valid rows ready for bulk approval</strong> · {{ issue_count }} rows need individual review</p>
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="approve_valid"><button {% if not valid_count or needs_refresh %}disabled{% endif %}>Approve all valid rows ({{ valid_count }})</button></form>
+    <details><summary>Refresh matching and validation</summary><p>Use this if tracker records have changed since upload. This clears all row decisions.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="refresh"><button>Refresh validation and clear decisions</button></form></details>
+  {% endif %}
+</section>
+<p><a href="?view=issues">Only rows needing review</a> · <a href="?view=all">All rows and decisions</a></p>
+<details class="card"><summary>Sheets and column mappings</summary>{% for sheet,mapping in batch.mappings.items %}<h3>{{ sheet }}</h3><table><tr><th>Column</th><th>Source header</th><th>Destination</th></tr>{% for c in mapping %}<tr><td>{{ c.column }}</td><td>{{ c.header }}</td><td>{{ c.field }}</td></tr>{% endfor %}</table>{% endfor %}{% for warning in batch.warnings %}<p class="small">{{ warning }}</p>{% endfor %}</details>
+{% for row in page %}
+<section class="card">
+  <h2>{{ row.sheet }} · row {{ row.row_number }} · {{ row.proposed.project_no|default:'Project missing' }}</h2>
+  <p>{{ row.proposed.customer }} · {{ row.proposed.project_name }} · Customer PO {{ row.proposed.customer_po_number|default:'Missing' }}</p>
+  <p><strong>{% if row.plan.blocked %}Cannot apply until resolved{% elif row.plan.target %}Update existing record{% elif row.plan %}New record{% else %}Refresh validation required{% endif %}</strong>{% if row.plan.target %} · <a href="{% url 'pending_billing:detail' row.plan.target %}">View matched record</a>{% endif %}</p>
+  <p>Supply PO {{ row.proposed.supply_po|default:'Unknown' }} · Opening supply billed {{ row.proposed.opening_supply_billed|default:'Unknown' }} · Service PO (reference) {{ row.proposed.service_po|default:'Unknown' }}</p>
+  <ul>{% for issue in row.review_issues %}<li>{{ issue }}</li>{% endfor %}{% for issue in row.plan.blocked %}<li><strong>{{ issue }}</strong></li>{% endfor %}</ul>
+  {% if row.plan.blocked %}<p>Exclude this row to import the others, then correct the workbook or matched record and upload the revised file.</p>{% endif %}
+  {% if row.plan.resets_verification %}<p>Financial values changed. This record will need a new opening-value and as-of-date verification.</p>{% endif %}
+  {% if row.plan.preserved %}<p>Kept from platform: {{ row.plan.preserved|join:', ' }}.</p>{% endif %}
+  <details><summary>Preview changes and original cells</summary>
+    <table><tr><th>Field</th><th>Current</th><th>After import</th></tr>{% for change in row.change_preview %}<tr><td>{{ change.label }}</td><td>{{ change.before|default:'—' }}</td><td>{{ change.after|default:'—' }}</td></tr>{% empty %}<tr><td colspan="3">No field changes; the latest source snapshot will be saved.</td></tr>{% endfor %}</table>
+    <pre>{{ row.raw }}</pre>
+  </details>
+  {% if batch.committed_at %}<p>{{ row.decision }} · {{ row.review_note }}{% if row.scope_id %} · <a href="{% url 'pending_billing:detail' row.scope_id %}">Open record</a>{% endif %}</p>
+  {% else %}
+  <form method="post">{% csrf_token %}<input type="hidden" name="row_id" value="{{ row.pk }}">
+    <label>Decision<select name="decision"><option value="pending" {% if row.decision == 'pending' %}selected{% endif %}>Pending review</option><option value="include" {% if row.decision == 'include' %}selected{% endif %} {% if row.plan.blocked or not row.plan %}disabled{% endif %}>{% if row.plan.target %}Approve update{% else %}Approve new record{% endif %}</option><option value="exclude" {% if row.decision == 'exclude' %}selected{% endif %}>Exclude</option></select></label>
+    <label>Review reason<textarea name="note" rows="2">{{ row.review_note }}</textarea></label><button>Save row decision</button>
+  </form>
+  {% endif %}
+</section>
+{% empty %}<section class="card"><p>No rows need individual review in this view. Approve any valid rows above, then apply the reviewed import.</p></section>{% endfor %}
+<div class="pager">{% if page.has_previous %}<a href="?view={{ selected_view }}&amp;page={{ page.previous_page_number }}">Previous</a>{% endif %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% if page.has_next %}<a href="?view={{ selected_view }}&amp;page={{ page.next_page_number }}">Next</a>{% endif %}</div>
+{% if not batch.committed_at %}<section class="card"><h2>Apply reviewed import</h2><p>Every row must be approved or excluded. Applying the import creates new records and updates matched records together, then opens the dashboard.</p><form method="post">{% csrf_token %}<input type="hidden" name="action" value="commit"><button {% if pending or needs_refresh %}disabled{% endif %}>Apply approved creates and updates</button></form></section>{% endif %}
+{% endblock %}

@@ -82,6 +82,11 @@ class Scope(models.Model):
         return self.salesperson.get_username() if self.salesperson_id else self.source_salesperson
 
     @property
+    def source_row(self):
+        """Latest applied workbook snapshot, retaining every earlier import row."""
+        return max(self.source_rows.all(), key=lambda row: (row.batch.committed_at or row.batch.created_at, row.pk), default=None)
+
+    @property
     def closure_needs_review(self):
         return self.status != 'closed' and self.source_status.strip().casefold() in ['completed', 'short closed']
 
@@ -209,7 +214,22 @@ class ImportRow(models.Model):
     issues = models.JSONField(default=list)
     decision = models.CharField(max_length=12, default='pending', choices=[('pending', 'Pending'), ('include', 'Include'), ('exclude', 'Exclude')])
     review_note = models.TextField(blank=True)
-    scope = models.OneToOneField(Scope, null=True, on_delete=models.PROTECT, related_name='source_row')
+    scope = models.ForeignKey(Scope, null=True, on_delete=models.PROTECT, related_name='source_rows')
+    plan = models.JSONField(default=dict)
+
+    @property
+    def review_issues(self):
+        return [issue for issue in self.current_issues if issue not in [
+            'Assign internal owner and next follow-up', 'Verify opening basic values and as-of date']]
+
+    @property
+    def bulk_eligible(self):
+        return bool(self.plan) and not self.review_issues and not self.plan.get('blocked')
+
+    @property
+    def change_preview(self):
+        return [{'label': Scope._meta.get_field(field).verbose_name.title(), **change}
+                for field, change in self.plan.get('changes', {}).items()]
 
     @property
     def current_issues(self):
@@ -219,6 +239,11 @@ class ImportRow(models.Model):
     class Meta:
         ordering = ['sheet', 'row_number']
         constraints = [models.UniqueConstraint(fields=['batch', 'sheet', 'row_number'], name='pending_source_row_unique')]
+
+
+class ImportLock(models.Model):
+    """Singleton used to serialize matching and writes across workbook commits."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
 
 
 class ReminderPolicy(models.Model):
