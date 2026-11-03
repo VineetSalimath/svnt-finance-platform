@@ -140,13 +140,9 @@ The dashboard shows calculated, provisional and verified pending supply basic, r
 
 Invoice-period totals use invoice dates, with active allocations listed for traceability. They include historical links replacing opening amounts, so they are not a period movement in pending balance. Each screen labels INR basic basis, refresh time and last record update.
 
-Reminder policy defaults: disabled, seven days before dates, seven days between reminders for a scope/recipient, fourteen days before a follow-up is considered stale. Settings are module-specific. The queue only addresses the current internal owner with current access. It never contacts customer addresses.
+Reminder rules remain disabled by default, with seven days before dates, seven days between per-record reminders and fourteen days for stale follow-ups. Sample and closed records are excluded. The owner needs active module access. The Outlook addition supplies a read-only preview, one daily summary per owner, a data-free explicitly requested test, and an auditable outbox. Company-domain and recipient-access checks apply before any message submission.
 
-```powershell
-python manage.py pending_billing_reminders
-```
-
-This command records internal queue attempts/results and deduplicates reminders. It does not schedule itself and has no delivery option. No scheduler was installed or run against live records. A future approved server setup can run it daily in Asia/Kolkata using Task Scheduler or cron. For external internal-owner delivery, a separate reviewed transport adapter, provider configuration, sender, delivery access checks, idempotent claiming and provider-result handling are required. Do not reuse the Receivables delivery job or send customer payment demands.
+Outlook sending requires a separately authorized Microsoft application, an approved sender mailbox, protected credentials and explicit test/live mode. Microsoft sign-in alone does not grant mail access. The command defaults to queue-only; `--preview` writes nothing and `--deliver` additionally requires enabled rules and live server configuration. No job is installed or real email sent during implementation. See [Outlook setup and operations](OUTLOOK_REMINDERS.md) for the Microsoft administrator checklist, environment variables, scheduling and acceptance/uncertain-outcome handling. The existing Receivables transport and reconciliation workflows are unchanged.
 
 ## Local verification and later installation
 

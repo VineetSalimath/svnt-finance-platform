@@ -1,0 +1,36 @@
+{% extends 'pending_billing/base.html' %}
+{% block pending_content %}
+<h1>Internal reminder settings</h1>
+<p>Reminders go to assigned staff and project owners. Customers are not recipients.</p>
+<section class="card">
+  <h2>Outlook connection</h2>
+  <p><strong>Sender:</strong> {{ connection.sender|default:'Not configured' }}</p>
+  <p><strong>Status:</strong> {% if connection.ready %}Configured locally · {{ connection.mode|title }} mode · confirm with a test email{% else %}Not connected for sending{% endif %}</p>
+  {% if not connection.enabled %}<p>Email sending is disabled on the server.</p>{% endif %}
+  <ul>{% for issue in connection.issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+  <p>A Microsoft 365 administrator must authorize this application's access to the sender mailbox. Microsoft sign-in alone does not grant sending access.</p>
+  {% if not connection.base_url %}<p>A staff-accessible HTTPS platform address has not been configured. Emails will omit record links until it is available.</p>{% endif %}
+</section>
+<section class="card"><h2>Reminder rules</h2>
+  <p>One email summary per owner per day. The repeat interval applies separately to each billing record. Closed and sample records are excluded.</p>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">{{ form.as_p }}<button class="primary">Save reminder rules</button></form>
+  <p>Saving rules does not install or start a schedule. The Finance server must be running when reminders are due.</p>
+</section>
+<section class="card"><h2>Preview owner summaries</h2>
+  <p>This preview does not queue or send email. It shows records eligible under the saved rules, even while reminders are disabled.</p>
+  {% if missing_owner %}<p><strong>{{ missing_owner }} open records have no internal owner.</strong> Assign owners before reminders can reach the right people.</p>{% endif %}
+  {% for preview in previews %}<details><summary>{{ preview.recipient }} · {{ preview.scopes|length }} records · {{ preview.address|default:'Email missing' }}{% if preview.blocked %} · Email needs attention{% endif %}</summary>
+    {% if preview.blocked %}<p>The owner needs a valid company email address on their platform account.</p>{% endif %}
+    <p><strong>{{ preview.subject }}</strong></p><pre>{{ preview.body }}</pre></details>
+  {% empty %}<p>No owner summaries are currently due. Records need an assigned owner with module access and a due billing/follow-up date or stale follow-up.</p>{% endfor %}
+</section>
+<section class="card"><h2>Send a test email</h2>
+  <p>Test mode sends only a test requested here; it cannot send scheduled summaries.</p>
+  <details><summary>Preview the test message</summary><p><strong>{{ test_subject }}</strong></p><pre>{{ test_body }}</pre></details>
+  <form method="post">{% csrf_token %}<input type="hidden" name="action" value="test">{{ test_form.as_p }}<button {% if not connection.ready %}disabled{% endif %}>Send this test email</button></form>
+</section>
+<section class="card"><h2>Email delivery history</h2>
+  <p>Accepted means Microsoft accepted the request, not confirmed inbox delivery. Uncertain or interrupted attempts are not automatically resent.</p>
+  {% for delivery in deliveries %}<details><summary>{{ delivery.created_at }} · {{ delivery.get_kind_display }} · {{ delivery.recipient_address }} · {{ delivery.status }}</summary><p>From {{ delivery.sender }} · {{ delivery.result }}</p>{% if delivery.request_id %}<p>Microsoft request reference: {{ delivery.request_id }}</p>{% endif %}<p><strong>{{ delivery.subject }}</strong></p><pre>{{ delivery.body }}</pre></details>{% empty %}<p>No email attempts yet.</p>{% endfor %}
+</section>
+{% endblock %}

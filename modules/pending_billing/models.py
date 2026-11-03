@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import time, timedelta
 from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MinValueValidator
@@ -248,6 +248,9 @@ class ImportLock(models.Model):
 
 class ReminderPolicy(models.Model):
     enabled = models.BooleanField(default=False)
+    email_enabled = models.BooleanField(default=False)
+    weekdays_only = models.BooleanField(default=True)
+    send_after = models.TimeField(default=time(9, 30))
     before_days = models.PositiveIntegerField(default=7)
     repeat_days = models.PositiveIntegerField(default=7, validators=[MinValueValidator(1)])
     stale_days = models.PositiveIntegerField(default=14, validators=[MinValueValidator(1)])
@@ -264,3 +267,26 @@ class Notification(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['scope', 'recipient', 'scheduled_date'], name='pending_notice_daily_unique')]
+
+
+class EmailDelivery(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    dedupe_key = models.CharField(max_length=180, unique=True)
+    kind = models.CharField(max_length=16, choices=[('digest', 'Owner summary'), ('test', 'Test email')])
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
+    sender = models.EmailField()
+    recipient_address = models.EmailField()
+    scheduled_date = models.DateField()
+    notices = models.ManyToManyField(Notification, related_name='emails')
+    subject = models.CharField(max_length=240)
+    body = models.TextField()
+    status = models.CharField(max_length=20, default='pending')
+    result = models.CharField(max_length=240, default='Awaiting explicit delivery.')
+    request_id = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    attempted_at = models.DateTimeField(null=True)
+    accepted_at = models.DateTimeField(null=True)
+
+    class Meta:
+        ordering = ['-created_at']

@@ -11,9 +11,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 from svnt.modules import module_required
 from .access import allowed, require, visible_scopes, users
-from .models import Scope, Allocation, ImportBatch, ReminderPolicy, Notification
-from .forms import ScopeForm, FollowUpForm, AdjustmentForm, LinkForm, ReasonForm, PolicyForm
-from . import services, importing, receivables_gateway as gateway
+from .models import Scope, Allocation, ImportBatch, ReminderPolicy, Notification, EmailDelivery
+from .forms import ScopeForm, FollowUpForm, AdjustmentForm, LinkForm, ReasonForm, PolicyForm, TestEmailForm
+from . import services, importing, mail, outlook, receivables_gateway as gateway
 from .presentation import prepare, summary, total_known
 
 
@@ -248,14 +248,26 @@ def import_review(request, pk):
 def settings_view(request):
     require(request.user, 'admin')
     policy = ReminderPolicy.objects.filter(pk=1).first() or ReminderPolicy(pk=1)
-    form = PolicyForm(request.POST or None, instance=policy)
-    if request.method == 'POST' and form.is_valid():
+    action = request.POST.get('action', 'save')
+    form = PolicyForm(request.POST if request.method == 'POST' and action == 'save' else None, instance=policy)
+    test_form = TestEmailForm(request.POST if request.method == 'POST' and action == 'test' else None)
+    if request.method == 'POST' and action == 'test' and test_form.is_valid():
+        try:
+            email = mail.send_test(test_form.cleaned_data['recipient'], test_form.cleaned_data['request_key'], request.user)
+            messages.info(request, f'Test email: {email.status}. {email.result}')
+            return redirect('pending_billing:settings')
+        except ValidationError as exc: test_form.add_error(None, exc)
+    if request.method == 'POST' and action == 'save' and form.is_valid():
         from django.db import transaction
         with transaction.atomic():
             form.save()
-            services.audit(None, request.user, 'reminder_policy_changed', form.cleaned_data)
+            services.audit(None, request.user, 'reminder_policy_changed', {**form.cleaned_data, 'send_after': str(form.cleaned_data['send_after'])})
+        messages.success(request, 'Reminder rules saved. Outlook delivery also requires an authorized mail connection and a running server schedule.')
         return redirect('pending_billing:settings')
-    return render(request, 'pending_billing/form.html', context(request, form=form, title='Internal reminder settings', settings_mode=True))
+    groups, missing_owner = mail.preview(policy)
+    return render(request, 'pending_billing/reminder_settings.html', context(request, form=form, test_form=test_form,
+        connection=outlook.configuration(), previews=groups, missing_owner=missing_owner,
+        deliveries=EmailDelivery.objects.select_related('recipient')[:30], test_subject=mail.TEST_SUBJECT, test_body=mail.TEST_BODY))
 
 
 @never_cache

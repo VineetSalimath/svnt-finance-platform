@@ -1,0 +1,159 @@
+"""One Outlook summary per owner/day, explicit delivery, and auditable outcomes."""
+from collections import defaultdict
+from datetime import timedelta
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
+from .access import allowed, require, visible_scopes
+from .models import EmailDelivery, Notification, ReminderPolicy, Scope
+from .notifications import eligible, reason_due
+from .outlook import OutlookTransport, configuration, internal_address
+from .services import audit
+
+TEST_SUBJECT = 'SVNT Finance — Outlook reminder connection test'
+TEST_BODY = ('This is a test of SVNT Finance internal email reminders.\n\n'
+             'No project or billing data is included.\n'
+             'Please confirm receipt with your Finance administrator.\n\nSVNT Finance')
+
+
+def content(recipient, scopes, policy, today, config):
+    lines = [f'Hello {recipient.get_full_name() or recipient.get_username()},', '',
+             'Please review these pending supply billing records and update the next action in SVNT Finance.', '']
+    for scope in scopes:
+        component = scope.components[0]
+        balance = component['balance']
+        amount = ('Unknown — opening values need review' if balance is None else
+                  f'{"Verified" if component["verified"] else "Provisional / unverified"}: INR {balance:,.2f} basic')
+        lines.extend([f'Project: {scope.project_no or scope.pk}', f'Customer: {scope.customer or "Missing"}',
+                      f'Customer PO: {scope.customer_po_number or "Missing"}', f'Pending supply: {amount}',
+                      f'Action: {reason_due(scope, policy, today)}',
+                      f'Billing date: {scope.expected_billing_date or "Not set"}; next follow-up: {scope.next_follow_up or "Not set"}'])
+        if config['base_url']: lines.append(f'Open record: {config["base_url"]}/pending-billing/scopes/{scope.pk}/')
+        lines.append('')
+    lines.extend(['Internal staff reminder — supply billing only.', 'SVNT Finance'])
+    return f'SVNT Finance — {len(scopes)} pending billing follow-ups — {today}', '\n'.join(lines)
+
+
+def preview(policy, today=None):
+    """Read-only preview including rows blocked by missing staff contact data."""
+    today = today or timezone.localdate()
+    config, groups = configuration(), {}
+    latest = {}
+    for owner_id, scope_id, scheduled in Notification.objects.filter(
+            scheduled_date__gt=today-timedelta(days=policy.repeat_days)).values_list('recipient_id', 'scope_id', 'scheduled_date'):
+        latest[(owner_id, scope_id)] = max(scheduled, latest.get((owner_id, scope_id), scheduled))
+    scopes = Scope.objects.filter(is_sample=False).exclude(status='closed').select_related('owner').prefetch_related('allocations', 'adjustments')
+    missing_owner = 0
+    for scope in scopes:
+        if not scope.owner_id:
+            missing_owner += 1
+            continue
+        if not eligible(scope, policy, today): continue
+        previous = latest.get((scope.owner_id, scope.pk))
+        if previous and previous != today: continue
+        group = groups.setdefault(scope.owner_id, {'recipient': scope.owner, 'scopes': []})
+        group['scopes'].append(scope)
+    for group in groups.values():
+        group['subject'], group['body'] = content(group['recipient'], group['scopes'], policy, today, config)
+        group['address'] = group['recipient'].email
+        group['blocked'] = not internal_address(group['address'], config)
+    return list(groups.values()), missing_owner
+
+
+def current_scopes(notices, recipient, policy, today):
+    scopes = []
+    for notice in notices:
+        scope = notice.scope
+        if notice.scheduled_date == today and scope.owner_id == recipient.pk and eligible(scope, policy, today):
+            scopes.append(scope)
+    return scopes
+
+
+def queue_digests(today=None):
+    today = today or timezone.localdate()
+    policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
+    config = configuration()
+    if not policy or not config['sender'] or (policy.weekdays_only and today.weekday() >= 5): return 0
+    groups = defaultdict(list)
+    for notice in Notification.objects.filter(scheduled_date=today).select_related('recipient', 'scope__owner').prefetch_related('scope__allocations', 'scope__adjustments'):
+        groups[notice.recipient_id].append(notice)
+    count = 0
+    for recipient_id, notices in groups.items():
+        recipient = notices[0].recipient
+        scopes = current_scopes(notices, recipient, policy, today)
+        if not scopes or not internal_address(recipient.email, config): continue
+        subject, body = content(recipient, scopes, policy, today, config)
+        with transaction.atomic():
+            email, created = EmailDelivery.objects.get_or_create(dedupe_key=f'digest:{recipient_id}:{today}', defaults={
+                'kind': 'digest', 'recipient': recipient, 'recipient_address': recipient.email, 'sender': config['sender'],
+                'scheduled_date': today, 'subject': subject, 'body': body})
+            if created:
+                email.notices.set([notice for notice in notices if notice.scope_id in {scope.pk for scope in scopes}])
+                audit(None, None, 'email_summary_queued', {'email': str(email.pk), 'recipient': recipient_id, 'records': len(scopes)})
+                count += 1
+    return count
+
+
+def deliver_one(email_id, transport=None):
+    # Never reclaim accepted, failed, uncertain or interrupted sending attempts.
+    if not EmailDelivery.objects.filter(pk=email_id, status='pending').update(status='sending', attempted_at=timezone.now()):
+        return False
+    email = EmailDelivery.objects.select_related('recipient').get(pk=email_id)
+    config = configuration()
+    today = timezone.localdate()
+    state, result, provider_id = 'suppressed', 'Recipient, sender or reminder eligibility changed.', ''
+    recipient = email.recipient
+    permitted = (allowed(recipient) and recipient.email == email.recipient_address and
+                 internal_address(recipient.email, config) and email.sender == config['sender'])
+    if email.kind == 'digest':
+        policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
+        if not policy:
+            permitted = False
+        else:
+            now = timezone.localtime()
+            permitted = permitted and email.scheduled_date == today and not (policy.weekdays_only and today.weekday() >= 5) and now.time() >= policy.send_after
+            notices = email.notices.select_related('scope__owner').prefetch_related('scope__allocations', 'scope__adjustments')
+            scopes = current_scopes(notices, recipient, policy, today)
+            permitted = permitted and bool(scopes)
+            if permitted:
+                email.subject, email.body = content(recipient, scopes, policy, today, config)
+    if permitted:
+        # Persist exactly what is submitted; changes after this point are never retried automatically.
+        EmailDelivery.objects.filter(pk=email.pk).update(subject=email.subject, body=email.body)
+        try:
+            state, result, provider_id = (transport or OutlookTransport()).send(
+                email.sender, email.recipient_address, email.subject, email.body, request_id=email.pk, test=email.kind == 'test')
+        except Exception:
+            state, result = 'uncertain', 'Submission outcome is uncertain. Check Microsoft message trace before any resend.'
+    with transaction.atomic():
+        EmailDelivery.objects.filter(pk=email.pk).update(status=state, result=result, request_id=provider_id,
+            accepted_at=timezone.now() if state == 'accepted' else None)
+        audit(None, email.actor, 'email_delivery_result', {'email': str(email.pk), 'kind': email.kind,
+            'recipient': recipient.pk, 'status': state, 'result': result, 'request_id': provider_id})
+    return True
+
+
+def deliver_pending(transport=None):
+    policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
+    now = timezone.localtime()
+    config = configuration()
+    if (not policy or not config['ready'] or config['mode'] != 'live' or now.time() < policy.send_after or
+            (policy.weekdays_only and now.weekday() >= 5)): return 0
+    return sum(deliver_one(pk, transport) for pk in list(EmailDelivery.objects.filter(kind='digest', status='pending').values_list('pk', flat=True)[:200]))
+
+
+def send_test(recipient, request_key, actor, transport=None):
+    require(actor, 'admin')
+    config = configuration()
+    if not config['ready']: raise ValidationError('Complete the Microsoft mail connection before sending a test email.')
+    if not allowed(recipient) or not internal_address(recipient.email, config):
+        raise ValidationError('Choose an active internal staff member with an allowed company email address.')
+    with transaction.atomic():
+        email, created = EmailDelivery.objects.get_or_create(dedupe_key=f'test:{request_key}', defaults={
+            'kind': 'test', 'actor': actor, 'recipient': recipient, 'recipient_address': recipient.email,
+            'sender': config['sender'], 'scheduled_date': timezone.localdate(), 'subject': TEST_SUBJECT, 'body': TEST_BODY})
+        if created:
+            audit(None, actor, 'test_email_requested', {'email': str(email.pk), 'recipient': recipient.pk})
+    if created: deliver_one(email.pk, transport)
+    email.refresh_from_db()
+    return email

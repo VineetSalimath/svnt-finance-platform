@@ -1,4 +1,5 @@
 from decimal import Decimal
+import uuid
 from django import forms
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -117,4 +118,25 @@ class ReasonForm(forms.Form):
 class PolicyForm(forms.ModelForm):
     class Meta:
         model = ReminderPolicy
-        fields = ['enabled', 'before_days', 'repeat_days', 'stale_days']
+        fields = ['enabled', 'email_enabled', 'weekdays_only', 'send_after', 'before_days', 'repeat_days', 'stale_days']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['enabled'].label = 'Enable internal reminders'
+        self.fields['email_enabled'].label = 'Enable Outlook email summaries'
+        self.fields['send_after'].label = 'Send summaries after (Asia/Kolkata)'
+        self.fields['send_after'].widget = forms.TimeInput(format='%H:%M', attrs={'type': 'time'})
+        self.fields['before_days'].help_text = 'Include upcoming billing and follow-up dates within this many days.'
+        self.fields['repeat_days'].help_text = 'Minimum days between reminders for the same record and owner.'
+        self.fields['stale_days'].help_text = 'Remind the owner when no follow-up has been recorded for this many days.'
+
+
+class TestEmailForm(forms.Form):
+    recipient = forms.ModelChoiceField(queryset=None, label='Internal test recipient')
+    confirmed = forms.BooleanField(label='Send one test email to this staff member (no project data)')
+    request_key = forms.UUIDField(widget=forms.HiddenInput, initial=uuid.uuid4)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['recipient'].queryset = users().exclude(email='')
+        self.fields['recipient'].label_from_instance = lambda user: f'{user.get_username()} — {user.email}'
