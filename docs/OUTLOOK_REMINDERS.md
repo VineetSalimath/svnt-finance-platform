@@ -62,6 +62,8 @@ Restart the server after changing its environment. Set the same protected enviro
 
 ## Scheduling and operations
 
+An existing `SVNT_DATA_DIR/mail-paused` file blocks all Finance Outlook sending, including UI tests, and receivables SMTP delivery. This pause survives server restarts, credential setup and changes to reminder policies. While paused, disable email tasks and each module's email policy as well. Remove the pause file and re-enable only the requested policies/tasks after the user explicitly authorizes resumed testing or delivery; availability of updated data alone is not authorization. Sender configuration, credentials, CC recipients and delivery history are preserved.
+
 Use the main installation's Python environment and data directory. A plain invocation queues records only; `--preview` is read-only. Only `--deliver`, enabled rules, server authorization/live mode and the configured sending window together permit scheduled email submission.
 
 ```powershell

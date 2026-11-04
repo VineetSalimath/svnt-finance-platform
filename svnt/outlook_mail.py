@@ -14,6 +14,10 @@ MODULES = {'pending': ('SVNT_PENDING_MAIL_', 'pending-mail.local.json'),
            'receivables': ('SVNT_RECEIVABLES_MAIL_', 'receivables-mail.local.json')}
 
 
+def mail_paused():
+    return (settings.DATA_DIR / 'mail-paused').exists()
+
+
 def configuration(module):
     prefix, filename = MODULES[module]
     profile = {}
@@ -58,6 +62,9 @@ def configuration(module):
                 issues.append('Required CC addresses must belong to an allowed company domain.')
             if address not in required_cc: required_cc.append(address)
     enabled = os.environ.get(prefix+'ENABLED') == '1'
+    if mail_paused():
+        enabled = False
+        issues.append('All Finance email sending is paused, including tests. Resume only after explicit authorization.')
     mode = os.environ.get(prefix+'MODE', 'test')
     if mode not in {'test', 'live'}:
         issues.append('Mail mode must be test or live.')

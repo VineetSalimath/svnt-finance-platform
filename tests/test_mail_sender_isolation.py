@@ -62,6 +62,26 @@ class MailSenderIsolationTests(TestCase):
             receivables.OutlookTransport().send('rehman@example.test','staff@example.test','S','B',request_id=uuid.uuid4())
             self.assertNotIn('ccRecipients', self.post.call_args.kwargs['json']['message'])
 
+    def test_global_pause_blocks_both_modules_including_tests_and_smtp(self):
+        with tempfile.TemporaryDirectory(dir=settings.DATA_DIR) as temporary, override_settings(DATA_DIR=Path(temporary)):
+            marker = Path(temporary)/'mail-paused'
+            marker.touch()
+            for module, sender in [(pending,'billing@example.test'),(receivables,'rehman@example.test')]:
+                self.assertFalse(module.configuration()['ready'])
+                self.assertFalse(module.configuration()['enabled'])
+                for test in (False, True):
+                    self.assertEqual(module.OutlookTransport().send(sender,'staff@example.test','S','B',
+                        request_id=uuid.uuid4(),test=test)[0], 'blocked')
+            with patch('modules.receivables.notifications.outlook_selected',return_value=False), \
+                 patch('modules.receivables.notifications.get_connection') as smtp:
+                self.assertEqual(notifications.EmailTransport().send('staff@example.test','S','B')[0],'blocked')
+                self.assertEqual(notifications.deliver_pending(),0)
+                smtp.assert_not_called()
+            self.auth.assert_not_called()
+            self.post.assert_not_called()
+            marker.unlink()
+            self.assertTrue(pending.configuration()['ready'])
+
     def test_receivables_graph_never_falls_back_to_smtp(self):
         with patch.dict(os.environ, {'SVNT_RECEIVABLES_MAIL_ENABLED':'0','SVNT_TRACKER_EMAIL_ENABLED':'1',
                                    'SVNT_TRACKER_SMTP_HOST':'smtp.example.test','SVNT_TRACKER_EMAIL_FROM':'wrong@example.test'}), \

@@ -10,6 +10,7 @@ from .access import allowed, visible_items
 from .models import WorkItem, ReminderPolicy, Notification
 from .services import audit
 from . import outlook
+from svnt.outlook_mail import mail_paused
 
 
 def outlook_selected():
@@ -65,6 +66,7 @@ def internal_content(notice):
 
 class EmailTransport:
     def send(self, recipient, subject, body):
+        if mail_paused(): return 'blocked', 'All Finance email sending is paused, including tests.'
         if outlook_selected():
             config = outlook.configuration()
             self.sender = config['sender']
@@ -93,6 +95,7 @@ class WhatsAppTransport:
 
 
 def deliver_pending(transport=None):
+    if mail_paused(): return 0
     policy=ReminderPolicy.objects.filter(pk=1,enabled=True,email_enabled=True).first()
     if not policy: return 0
     if transport is None and outlook_selected():
