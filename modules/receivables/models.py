@@ -1,4 +1,5 @@
 import uuid
+from datetime import time
 from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MinValueValidator
@@ -225,9 +226,12 @@ class ImportLock(models.Model):
 class ReminderPolicy(models.Model):
     name = models.CharField(max_length=100, default='Internal follow-up')
     enabled = models.BooleanField(default=False)
-    before_days = models.PositiveIntegerField(default=7)
-    overdue_interval_days = models.PositiveIntegerField(default=7, validators=[MinValueValidator(1)])
-    followup_interval_days = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    before_days = models.PositiveIntegerField(default=0)
+    overdue_interval_days = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)])
+    followup_interval_days = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)])
+    summary_weekday = models.PositiveSmallIntegerField(default=4)
+    send_after = models.TimeField(default=time(9,30))
+    required_cc = models.TextField(default='vineet@svntech.com,amcsupport@svntech.com')
     email_enabled = models.BooleanField(default=False)
     team = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name='tracker_notification_policies', blank=True)
     escalation_enabled = models.BooleanField(default=False)
@@ -243,6 +247,10 @@ class Notification(models.Model):
     channel = models.CharField(max_length=12, default='in_app')
     scheduled_date = models.DateField()
     reason = models.CharField(max_length=100)
+    kind = models.CharField(max_length=12, default='legacy')
+    trigger_dates = models.JSONField(default=dict)
+    cc_addresses = models.JSONField(default=list)
+    delivery_key = models.UUIDField(null=True)
     status = models.CharField(max_length=20, default='pending')
     attempted_at = models.DateTimeField(null=True)
     sent_at = models.DateTimeField(null=True)
@@ -252,4 +260,43 @@ class Notification(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['item','recipient','channel','scheduled_date'], name='one_tracker_notice_per_day')]
+        constraints = [models.UniqueConstraint(fields=['item','recipient','channel','scheduled_date','kind'], name='one_tracker_notice_per_kind_day')]
+
+
+class CustomerMailProfile(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.CharField(max_length=160)
+    customer = models.CharField(max_length=240)
+    customer_code = models.CharField(max_length=100, blank=True)
+    to_addresses = models.JSONField(default=list)
+    enabled = models.BooleanField(default=False)
+    verification_note = models.TextField()
+    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    verified_at = models.DateTimeField(default=timezone.now)
+    version = models.PositiveIntegerField(default=1)
+
+
+class CustomerDraft(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    profile = models.ForeignKey(CustomerMailProfile, on_delete=models.PROTECT, related_name='drafts')
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    kind = models.CharField(max_length=12)
+    reason = models.CharField(max_length=12)
+    scheduled_date = models.DateField()
+    active_key = models.CharField(max_length=64, unique=True, null=True)
+    cycle_key = models.CharField(max_length=64, unique=True)
+    sender = models.EmailField(default='rehman@svntech.com')
+    to_addresses = models.JSONField(default=list)
+    cc_addresses = models.JSONField(default=list)
+    subject = models.CharField(max_length=255)
+    body_html = models.TextField()
+    snapshot = models.JSONField(default=dict)
+    status = models.CharField(max_length=20, default='local')
+    created_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
+    reviewed_at = models.DateTimeField(null=True)
+    review_note = models.TextField(blank=True)
+    attempted_at = models.DateTimeField(null=True)
+    outlook_id = models.TextField(blank=True)
+    outlook_url = models.TextField(blank=True)
+    result = models.TextField(blank=True)

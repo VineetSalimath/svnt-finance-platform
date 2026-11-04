@@ -1,4 +1,4 @@
-param([switch]$Deliver)
+param([switch]$Deliver, [switch]$PrepareDrafts)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = Join-Path $PSHOME 'Modules'
 $mailRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -12,6 +12,7 @@ try {
     . (Join-Path $PSScriptRoot 'pending-mail-environment.ps1')
     Set-SvntModuleMailEnvironment -DataPath $env:SVNT_DATA_DIR -Module receivables
     $mailOptions = if ($Deliver) { @('--deliver') } else { @() }
+    if ($PrepareDrafts) { $mailOptions += '--prepare-drafts' }
     & (Join-Path $mailRoot '.venv\Scripts\python.exe') manage.py tracker_reminders @mailOptions
     if ($LASTEXITCODE -ne 0) { throw 'Receivables reminder job failed.' }
 }

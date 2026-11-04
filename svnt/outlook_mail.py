@@ -94,7 +94,7 @@ class OutlookTransport:
         self.module = module
         self.prefix = MODULES[module][0]
 
-    def send(self, sender, recipient, subject, body, *, request_id, test=False, cc=None):
+    def send(self, sender, recipient, subject, body, *, request_id, test=False, cc=None, extra_cc=None):
         config = configuration(self.module)
         if not config['ready']:
             return 'blocked', 'Outlook sending is disabled or the Microsoft mail connection is incomplete.', ''
@@ -103,6 +103,12 @@ class OutlookTransport:
         if not test and config['mode'] != 'live':
             return 'blocked', 'Outlook is in test mode. Scheduled email delivery is disabled.', ''
         recipients_cc = effective_cc(recipient, config)
+        for address in extra_cc or []:
+            address = address.strip().lower()
+            if not internal_address(address, config):
+                return 'blocked', 'Additional CC must be an approved internal email address.', ''
+            if address != recipient.strip().lower() and address not in recipients_cc:
+                recipients_cc.append(address)
         if cc is not None and cc != recipients_cc:
             return 'blocked', 'Required CC configuration changed. No email submitted.', ''
         try:
@@ -118,6 +124,8 @@ class OutlookTransport:
                               'toRecipients': [{'emailAddress': {'address': recipient}}]}, 'saveToSentItems': True}
         if recipients_cc:
             payload['message']['ccRecipients'] = [{'emailAddress': {'address': address}} for address in recipients_cc]
+        if mail_paused():
+            return 'blocked', 'All Finance email sending is paused.', ''
         try:
             response = requests.post('https://graph.microsoft.com/v1.0/users/'+quote(sender, safe='')+'/sendMail',
                 headers={'Authorization': 'Bearer '+token['access_token'], 'client-request-id': str(request_id),

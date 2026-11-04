@@ -1,6 +1,7 @@
 """Internal notifications only. Customer addresses are never used as recipients."""
 import os
 import uuid
+from collections import defaultdict
 from django.conf import settings
 from urllib.parse import urlparse
 from django.core.mail import EmailMessage, get_connection
@@ -18,15 +19,41 @@ def outlook_selected():
             any(key.startswith('SVNT_RECEIVABLES_MAIL_') for key in os.environ))
 
 
-def reason_due(item, policy, today):
+KINDS = ('summary', 'reminder', 'overdue')
+LABELS = {'summary':'Friday summary', 'reminder':'Due-date reminder', 'overdue':'Overdue follow-up'}
+
+
+def dates_snapshot(item):
+    return {'due_date':str(item.due_date or ''), 'verified':item.due_date_verified,
+            'next_follow_up':str(item.next_follow_up or ''), 'owner':item.owner_id, 'salesperson':item.salesperson_id}
+
+
+def reason_for_kind(item, policy, today, kind):
     if item.status=='closed': return ''
-    if item.next_follow_up and item.next_follow_up<=today and (today-item.next_follow_up).days % policy.followup_interval_days==0:
-        return 'Scheduled customer follow-up needs an update'
-    if not item.due_date or not item.due_date_verified: return ''
-    days=(today-item.due_date).days
-    if days==-policy.before_days: return 'Due date approaching'
-    if days>=0 and days % policy.overdue_interval_days==0: return 'Due or overdue item needs follow-up'
+    if kind=='summary': return 'Weekly receivables and retention summary' if today.weekday()==4 else ''
+    dates=[]
+    if item.next_follow_up: dates.append((item.next_follow_up,'Follow-up'))
+    if item.due_date_verified and item.due_date: dates.append((item.due_date,'Payment / release'))
+    if kind=='reminder': return '; '.join(label+' due today' for value,label in dates if value==today)
+    if kind=='overdue':
+        overdue=[(value,label) for value,label in dates if value<today]
+        # Same cadence as Pending Billing: days 5, 10, 15 from the earliest overdue trigger.
+        if overdue and (today-min(v for v,_ in overdue)).days % 5==0:
+            return '; '.join(label+f' overdue by {(today-value).days} days' for value,label in overdue)
     return ''
+
+
+def reason_due(item, policy, today):
+    return '; '.join(filter(None,(reason_for_kind(item,policy,today,kind) for kind in KINDS)))
+
+
+def recipients_for(item, policy, today):
+    recipients={u.pk:u for u in policy.team.all()}
+    for user in [item.owner,item.salesperson]:
+        if user: recipients[user.pk]=user
+    if policy.escalation_enabled and item.due_date_verified and item.due_date and (today-item.due_date).days>=policy.escalation_after_days:
+        recipients.update({u.pk:u for u in policy.managers.all()})
+    return {pk:user for pk,user in recipients.items() if visible_items(user).filter(pk=item.pk).exists()}
 
 
 def enqueue(today=None):
@@ -35,22 +62,17 @@ def enqueue(today=None):
     if not policy: return 0
     count=0
     for item in WorkItem.objects.exclude(status='closed').select_related('owner','salesperson'):
-        reason=reason_due(item,policy,today)
-        if not reason: continue
-        recipients={u.pk:u for u in policy.team.all()}
-        for u in [item.owner,item.salesperson]:
-            if u: recipients[u.pk]=u
-        if policy.escalation_enabled and item.due_date_verified and item.due_date and (today-item.due_date).days>=policy.escalation_after_days:
-            recipients.update({u.pk:u for u in policy.managers.all()})
-        for u in recipients.values():
-            if not visible_items(u).filter(pk=item.pk).exists(): continue
-            for channel in ['in_app']+(['email'] if policy.email_enabled else []):
-                with transaction.atomic():
-                    notice,created=Notification.objects.get_or_create(item=item,recipient=u,channel=channel,scheduled_date=today,
-                        defaults={'reason':reason,'status':'available' if channel=='in_app' else 'pending'})
-                    if created:
-                        count+=1
-                        audit(item,None,'notification_queued',{'notification':str(notice.pk),'recipient_id':u.pk,'channel':channel,'reason':reason})
+        for kind in KINDS:
+            reason=reason_for_kind(item,policy,today,kind)
+            if not reason: continue
+            for u in recipients_for(item,policy,today).values():
+                for channel in ['in_app']+(['email'] if policy.email_enabled and not mail_paused() else []):
+                    with transaction.atomic():
+                        notice,created=Notification.objects.get_or_create(item=item,recipient=u,channel=channel,scheduled_date=today,kind=kind,
+                            defaults={'reason':reason[:100],'trigger_dates':dates_snapshot(item),'status':'available' if channel=='in_app' else 'pending'})
+                        if created:
+                            count+=1
+                            audit(item,None,'notification_queued',{'notification':str(notice.pk),'recipient_id':u.pk,'channel':channel,'reason':reason,'kind':kind})
     return count
 
 
@@ -65,13 +87,13 @@ def internal_content(notice):
 
 
 class EmailTransport:
-    def send(self, recipient, subject, body):
+    def send(self, recipient, subject, body, *, cc=None):
         if mail_paused(): return 'blocked', 'All Finance email sending is paused, including tests.'
         if outlook_selected():
             config = outlook.configuration()
             self.sender = config['sender']
             state, result, self.request_id = outlook.OutlookTransport().send(
-                self.sender, recipient, subject, body, request_id=uuid.uuid4())
+                self.sender, recipient, subject, body, request_id=uuid.uuid4(),extra_cc=cc)
             return state, result
         if os.environ.get('SVNT_TRACKER_EMAIL_ENABLED')!='1':
             return 'blocked','Email delivery is disabled in the server environment'
@@ -85,7 +107,15 @@ class EmailTransport:
         connection=get_connection('django.core.mail.backends.smtp.EmailBackend',host=host,
             port=int(os.environ.get('SVNT_TRACKER_SMTP_PORT','587')),username=os.environ.get('SVNT_TRACKER_SMTP_USER',''),
             password=os.environ.get('SVNT_TRACKER_SMTP_PASSWORD',''),use_tls=tls,use_ssl=ssl,timeout=20)
-        result=EmailMessage(subject,body,sender,[recipient],connection=connection).send(fail_silently=False)
+        from django.core.validators import validate_email
+        from django.core.exceptions import ValidationError
+        try:
+            for address in [recipient,*(cc or [])]:
+                validate_email(address)
+                if address.rsplit('@',1)[-1].lower()!=sender.rsplit('@',1)[-1].lower():
+                    return 'blocked','Internal email recipients must be in the sender company domain.'
+        except ValidationError: return 'blocked','Invalid internal email recipient.'
+        result=EmailMessage(subject,body,sender,[recipient],cc=cc or [],connection=connection).send(fail_silently=False)
         return ('sent','Accepted by SMTP server') if result==1 else ('failed','SMTP did not accept the message')
 
 
@@ -97,31 +127,61 @@ class WhatsAppTransport:
 def deliver_pending(transport=None):
     if mail_paused(): return 0
     policy=ReminderPolicy.objects.filter(pk=1,enabled=True,email_enabled=True).first()
-    if not policy: return 0
+    if not policy or timezone.localtime().time()<policy.send_after: return 0
     if transport is None and outlook_selected():
         config = outlook.configuration()
         # Leave notices pending while disconnected/test-only; never fall back to SMTP.
         if not config['ready'] or config['mode'] != 'live': return 0
     transport=transport or EmailTransport()
-    count=0
-    # A claimed delivery is never automatically retried: SMTP may accept a message before a process dies.
-    for notice in Notification.objects.filter(channel='email',status='pending').select_related('item','recipient').order_by('created_at')[:200]:
-        if not Notification.objects.filter(pk=notice.pk,status='pending').update(status='sending',attempted_at=timezone.now()): continue
-        address=notice.recipient.email
-        body=internal_content(notice)
-        state,result='suppressed','Record closed, recipient access removed, or notice is stale'
-        if reason_due(notice.item,policy,timezone.localdate()) and notice.scheduled_date==timezone.localdate() and visible_items(notice.recipient).filter(pk=notice.item_id).exists():
-            if not address:
-                state,result='blocked','Internal recipient has no email address'
-            else:
-                try: state,result=transport.send(address,'SVNT internal follow-up: '+str(notice.item_id),body)
-                except Exception:
-                    state,result='uncertain','Delivery failed or acceptance is uncertain. Check provider logs before any manual resend.'
+    count,groups=0,defaultdict(list)
+    today=timezone.localdate()
+    for notice in Notification.objects.filter(channel='email',status='pending').select_related('item__owner','item__salesperson','recipient').prefetch_related('item__movements').order_by('created_at'):
+        valid=(notice.kind in KINDS and notice.scheduled_date==today and reason_for_kind(notice.item,policy,today,notice.kind)
+            and notice.recipient_id in recipients_for(notice.item,policy,today)
+            and (notice.kind=='summary' or notice.trigger_dates==dates_snapshot(notice.item)))
+        if not valid:
+            Notification.objects.filter(pk=notice.pk,status='pending').update(status='suppressed',result='Stale date, recipient, ownership or policy.');continue
+        groups[(notice.recipient_id,notice.kind,notice.item.owner_id if notice.kind!='summary' else None)].append(notice)
+    for (recipient_id,kind,owner_id),notices in groups.items():
+        if mail_paused(): break
+        delivery_key=uuid.uuid4()
         with transaction.atomic():
-            Notification.objects.filter(pk=notice.pk).update(status=state,result=result,recipient_address=address,
-                content=body,sent_at=timezone.now() if state in {'sent', 'accepted'} else None)
-            audit(notice.item,None,'notification_result',{'notification':str(notice.pk),'status':state,'result':result,
-                'sender':getattr(transport, 'sender', '') if state != 'suppressed' else '',
-                'request_id':getattr(transport, 'request_id', '') if state != 'suppressed' else ''})
-        count+=1
+            from .models import ImportLock
+            ImportLock.objects.filter(pk=1).update(id=1)
+            ImportLock.objects.select_for_update().get(pk=1)
+            previous=Notification.objects.filter(recipient_id=recipient_id,kind=kind,scheduled_date=today,channel='email',delivery_key__isnull=False)
+            if kind!='summary':previous=previous.filter(trigger_dates__owner=owner_id)
+            if previous.exists():
+                Notification.objects.filter(pk__in=[n.pk for n in notices],status='pending').update(status='suppressed',result='This digest was already processed today; no automatic repeat.')
+                continue
+            # Claim the whole digest atomically; interrupted/uncertain attempts are never retried.
+            ids=[n.pk for n in notices]
+            claimed=Notification.objects.filter(pk__in=ids,status='pending').update(status='sending',attempted_at=timezone.now(),delivery_key=delivery_key)
+            if claimed!=len(ids):
+                transaction.set_rollback(True);continue
+        address=notices[0].recipient.email.strip().lower()
+        cc=[a.strip().lower() for a in policy.required_cc.split(',') if a.strip()]
+        missing_owner=False
+        if kind!='summary':
+            owner=notices[0].item.owner
+            missing_owner=not owner or not owner.is_active or not owner.email
+            if not missing_owner: cc.append(owner.email.strip().lower())
+        cc=sorted(set(cc)-{address})
+        lines=[f'{LABELS[kind]} — {today}', 'Internal staff only. Contact the customer and update the tracker.','']
+        for notice in notices:
+            item=notice.item
+            balance=f'INR {item.balance:,.2f}' if item.balance is not None and item.balance_confirmed else 'Unverified — review in tracker'
+            lines.append(f'{item.get_kind_display()} | {item.company} | {item.customer} | {item.reference} | PO {item.po_number} | Outstanding: {balance} | Due: {item.due_date or "Not verified"} | {reason_for_kind(item,policy,today,kind)}')
+        body='\n'.join(lines)
+        if not address or missing_owner: state,result='blocked','Verified internal owner and recipient email addresses are required.'
+        else:
+            try: state,result=transport.send(address,f'SVNT Finance — {LABELS[kind]} — {today}',body,cc=cc)
+            except Exception: state,result='uncertain','Outcome uncertain. Check provider logs before any manual resend.'
+        with transaction.atomic():
+            Notification.objects.filter(pk__in=ids,delivery_key=delivery_key).update(status=state,result=result,recipient_address=address,
+                content=body,cc_addresses=cc,sent_at=timezone.now() if state in {'sent','accepted'} else None)
+            for notice in notices:
+                audit(notice.item,None,'notification_result',{'notification':str(notice.pk),'delivery_key':str(delivery_key),'kind':kind,
+                    'status':state,'result':result,'cc':cc,'sender':getattr(transport,'sender',''),'request_id':getattr(transport,'request_id','')})
+        count+=len(notices)
     return count

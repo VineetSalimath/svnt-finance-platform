@@ -189,7 +189,7 @@ class TrackerTests(TestCase):
         assert enqueue()==4 and enqueue()==0
         class Fake:
             sent=[]
-            def send(self,address,subject,body):
+            def send(self,address,subject,body,*,cc=None):
                 self.sent.append(address);assert 'Contact the customer' in body
                 return 'sent','Synthetic accepted'
         fake=Fake();assert deliver_pending(fake)==2 and deliver_pending(fake)==0
@@ -248,13 +248,14 @@ class TrackerTests(TestCase):
         assert Notification.objects.filter(channel='email').get().status=='suppressed'
 
     def test_reminder_timing_and_explicit_escalation(self):
-        policy=ReminderPolicy.objects.create(pk=1,enabled=True,before_days=3,overdue_interval_days=4)
-        self.item.due_date=timezone.localdate()+timedelta(days=3);self.item.due_date_verified=True;self.item.save()
-        assert enqueue()==1
-        assert enqueue(timezone.localdate()+timedelta(days=1))==0
-        assert enqueue(timezone.localdate()+timedelta(days=3))==1
-        policy.escalation_enabled=True;policy.escalation_after_days=4;policy.save();policy.managers.add(self.manager)
-        assert enqueue(timezone.localdate()+timedelta(days=7))==2
+        policy=ReminderPolicy.objects.create(pk=1,enabled=True)
+        today=date(2026,11,4)
+        self.item.due_date=today+timedelta(days=3);self.item.due_date_verified=True;self.item.save()
+        assert enqueue(today)==0
+        assert enqueue(today+timedelta(days=1))==0
+        assert enqueue(today+timedelta(days=3))==1
+        policy.escalation_enabled=True;policy.escalation_after_days=5;policy.save();policy.managers.add(self.manager)
+        assert enqueue(today+timedelta(days=8))==2
 
     def test_payment_cannot_predate_snapshot_and_no_hidden_customer_send(self):
         form=MovementForm({'version':1,'kind':'payment','amount':'1','effective_date':str(self.item.balance_as_of-timedelta(days=1)),'note':'Old receipt'})

@@ -120,7 +120,7 @@ class RescheduleForm(forms.Form):
 class PolicyForm(forms.ModelForm):
     class Meta:
         model = ReminderPolicy
-        fields = ['enabled','before_days','overdue_interval_days','followup_interval_days','email_enabled',
+        fields = ['enabled','email_enabled',
                   'team','escalation_enabled','escalation_after_days','managers']
 
     def __init__(self, *args, **kwargs):
@@ -132,6 +132,9 @@ class PolicyForm(forms.ModelForm):
 
     def clean(self):
         d = super().clean()
+        from svnt.outlook_mail import mail_paused
+        if mail_paused() and d.get('email_enabled'):
+            raise ValidationError('All Finance emails are paused. Keep email delivery disabled until explicitly resumed.')
         if d.get('escalation_enabled') and not d.get('managers'):
             raise ValidationError('Choose management recipients before enabling escalation.')
         return d

@@ -1,0 +1,9 @@
+<div style="font-family:Calibri,Arial,sans-serif;font-size:15px;color:#222">
+<p>Dear Sir / Madam,</p>
+{% if kind == 'retention' %}<p>Please find below the statement of outstanding retention amounts due for release. We request you to kindly advise your Finance Department to arrange the release of these amounts.</p>{% else %}<p>Please find below the statement detailing the outstanding payments due for release. We kindly request you to coordinate with your Finance Department to process these invoices and advise the expected payment date.</p>{% endif %}
+<p><strong>{{ customer }}</strong><br>Statement as of {{ as_of|date:'d M Y' }} · Currency: INR</p>
+<table style="border-collapse:collapse;font-size:13px" border="1" cellpadding="7"><thead><tr><th>Sl. No.</th><th>PO Number</th><th>Invoice No.</th><th>Invoice Date</th>{% if kind == 'retention' %}<th>Voucher No.</th>{% endif %}<th>Outstanding {% if kind == 'retention' %}retention {% endif %}(INR)</th><th>Days since invoice</th><th>Due / release date</th><th>Days overdue</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>{{ forloop.counter }}</td><td>{{ row.po }}</td><td>{{ row.invoice }}</td><td>{{ row.invoice_date }}</td>{% if kind == 'retention' %}<td>{{ row.voucher }}</td>{% endif %}<td style="text-align:right">{{ row.outstanding|floatformat:'2g' }}</td><td>{{ row.days_outstanding }}</td><td>{{ row.due_date }}</td><td>{{ row.days_overdue }}</td></tr>{% endfor %}
+</tbody></table><p><strong>Total outstanding: INR {{ total|floatformat:'2g' }}</strong></p>
+<p>If payment has already been made, please share the remittance details so that we can reconcile our records.</p><p>Your attention and support in this regard would be highly appreciated.</p>
+<p>Best Regards,<br><strong>Rehman</strong><br>Accounts Executive<br>SVNT Infotech Pvt Ltd.</p></div>
