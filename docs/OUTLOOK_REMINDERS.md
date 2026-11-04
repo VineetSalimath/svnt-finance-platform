@@ -4,6 +4,8 @@
 
 The local SVNT sender mapping is **Pending Billing: billing@svntech.com** and **Receivables and retention: rehman@svntech.com**. Both receivable and retention records use the receivables module connection. Changing one module's sender, secret, mode or enabled switch does not change the other. There is no fallback to another module's mailbox or secret.
 
+Every billing email sent by this platform, including test emails, copies **amcsupport@svntech.com** and **vineet@svntech.com**. Configure these addresses as `required_cc` in `var/pending-mail.local.json` (JSON array), or `SVNT_PENDING_MAIL_REQUIRED_CC` (comma-separated). They are validated against the allowed internal domains; an invalid CC configuration blocks sending. Duplicate addresses and any address already in To are omitted from CC. The settings page displays the required copies, and each new delivery attempt records its CC list. Historical attempts retain an unknown CC value rather than being relabelled. Rehman's receivables connection has no such CC rule. This application setting does not affect emails sent manually from Outlook or other applications.
+
 - Pending Billing uses `var/pending-mail.local.json`, environment prefix `SVNT_PENDING_MAIL_`, and `var/credentials/pending-mail-secret.dpapi.json`.
 - Receivables and retention use `var/receivables-mail.local.json`, environment prefix `SVNT_RECEIVABLES_MAIL_`, and `var/credentials/receivables-mail-secret.dpapi.json`. The JSON keys and suffixes are the same as the configuration table below.
 - `start-microsoft.ps1` loads each saved credential independently. The settings page for each module displays its own sender and readiness.

@@ -55,6 +55,13 @@ class MailSenderIsolationTests(TestCase):
         self.post.assert_not_called()
         self.auth.assert_not_called()
 
+    def test_billing_cc_does_not_apply_to_receivables(self):
+        with patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':'oversight@example.test,admin@example.test'}):
+            pending.OutlookTransport().send('billing@example.test','staff@example.test','S','B',request_id=uuid.uuid4())
+            self.assertEqual(len(self.post.call_args.kwargs['json']['message']['ccRecipients']),2)
+            receivables.OutlookTransport().send('rehman@example.test','staff@example.test','S','B',request_id=uuid.uuid4())
+            self.assertNotIn('ccRecipients', self.post.call_args.kwargs['json']['message'])
+
     def test_receivables_graph_never_falls_back_to_smtp(self):
         with patch.dict(os.environ, {'SVNT_RECEIVABLES_MAIL_ENABLED':'0','SVNT_TRACKER_EMAIL_ENABLED':'1',
                                    'SVNT_TRACKER_SMTP_HOST':'smtp.example.test','SVNT_TRACKER_EMAIL_FROM':'wrong@example.test'}), \
@@ -66,11 +73,14 @@ class MailSenderIsolationTests(TestCase):
     def test_profile_files_are_separate_and_ui_displays_receivables_sender(self):
         with tempfile.TemporaryDirectory(dir=settings.DATA_DIR) as temporary:
             root = Path(temporary)
-            (root/'pending-mail.local.json').write_text(json.dumps({'sender':'billing@example.test'}))
+            (root/'pending-mail.local.json').write_text(json.dumps({'sender':'billing@example.test',
+                'required_cc':['oversight@example.test','admin@example.test']}))
             (root/'receivables-mail.local.json').write_text(json.dumps({'sender':'rehman@example.test'}))
             with patch.dict(os.environ, {k:v for k,v in os.environ.items() if not k.startswith(('SVNT_PENDING_MAIL_', 'SVNT_RECEIVABLES_MAIL_'))}, clear=True), override_settings(DATA_DIR=root):
                 self.assertEqual(pending.configuration()['sender'],'billing@example.test')
+                self.assertEqual(pending.configuration()['required_cc'],['oversight@example.test','admin@example.test'])
                 self.assertEqual(receivables.configuration()['sender'],'rehman@example.test')
+                self.assertEqual(receivables.configuration()['required_cc'],[])
                 (root/'receivables-mail.local.json').unlink()
                 self.assertEqual(receivables.configuration()['sender'],'')
 

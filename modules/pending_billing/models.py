@@ -284,6 +284,7 @@ class EmailDelivery(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
     sender = models.EmailField()
     recipient_address = models.EmailField()
+    cc_addresses = models.JSONField(null=True, default=None, blank=True)
     scheduled_date = models.DateField()
     notices = models.ManyToManyField(Notification, related_name='emails')
     subject = models.CharField(max_length=240)

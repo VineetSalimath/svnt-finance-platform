@@ -3,6 +3,7 @@ from svnt import outlook_mail as shared
 # Compatibility aliases for transport instrumentation.
 msal = shared.msal
 requests = shared.requests
+effective_cc = shared.effective_cc
 
 
 def configuration():

@@ -39,6 +39,24 @@ def configuration(module):
         issues.append('The mail application credential is not configured.')
     domains = value('internal_domains') or (sender.rsplit('@', 1)[-1] if '@' in sender else '')
     domains = {part.strip().lower() for part in domains.split(',') if part.strip()}
+    cc_value = os.environ.get(prefix+'REQUIRED_CC', profile.get('required_cc', []))
+    if isinstance(cc_value, str): cc_value = cc_value.split(',') if cc_value.strip() else []
+    required_cc = []
+    if not isinstance(cc_value, list):
+        issues.append('Required CC must be a list of internal email addresses.')
+    else:
+        for address in cc_value:
+            if not isinstance(address, str):
+                issues.append('A required CC address is invalid.')
+                continue
+            address = address.strip().lower()
+            try: validate_email(address)
+            except ValidationError:
+                issues.append('A required CC address is invalid.')
+                continue
+            if address.rsplit('@', 1)[-1] not in domains:
+                issues.append('Required CC addresses must belong to an allowed company domain.')
+            if address not in required_cc: required_cc.append(address)
     enabled = os.environ.get(prefix+'ENABLED') == '1'
     mode = os.environ.get(prefix+'MODE', 'test')
     if mode not in {'test', 'live'}:
@@ -50,7 +68,8 @@ def configuration(module):
             and not url.query and not url.fragment and url.hostname not in {'localhost', '127.0.0.1', '::1'}):
         base = ''
     return dict(sender=sender, tenant_id=tenant, client_id=client, domains=domains,
-                enabled=enabled, mode=mode, ready=enabled and not issues, issues=issues, base_url=base)
+                enabled=enabled, mode=mode, ready=enabled and not issues, issues=issues, base_url=base,
+                required_cc=required_cc)
 
 
 def internal_address(address, config):
@@ -59,12 +78,16 @@ def internal_address(address, config):
     return address.rsplit('@', 1)[-1].lower() in config['domains']
 
 
+def effective_cc(recipient, config):
+    return [address for address in config['required_cc'] if address != recipient.strip().lower()]
+
+
 class OutlookTransport:
     def __init__(self, module):
         self.module = module
         self.prefix = MODULES[module][0]
 
-    def send(self, sender, recipient, subject, body, *, request_id, test=False):
+    def send(self, sender, recipient, subject, body, *, request_id, test=False, cc=None):
         config = configuration(self.module)
         if not config['ready']:
             return 'blocked', 'Outlook sending is disabled or the Microsoft mail connection is incomplete.', ''
@@ -72,6 +95,9 @@ class OutlookTransport:
             return 'blocked', 'Sender or recipient is outside the configured internal mail scope.', ''
         if not test and config['mode'] != 'live':
             return 'blocked', 'Outlook is in test mode. Scheduled email delivery is disabled.', ''
+        recipients_cc = effective_cc(recipient, config)
+        if cc is not None and cc != recipients_cc:
+            return 'blocked', 'Required CC configuration changed. No email submitted.', ''
         try:
             client = msal.ConfidentialClientApplication(config['client_id'],
                 authority='https://login.microsoftonline.com/'+config['tenant_id'],
@@ -83,6 +109,8 @@ class OutlookTransport:
             return 'blocked', 'Microsoft authentication failed before a message was submitted.', ''
         payload = {'message': {'subject': subject, 'body': {'contentType': 'Text', 'content': body},
                               'toRecipients': [{'emailAddress': {'address': recipient}}]}, 'saveToSentItems': True}
+        if recipients_cc:
+            payload['message']['ccRecipients'] = [{'emailAddress': {'address': address}} for address in recipients_cc]
         try:
             response = requests.post('https://graph.microsoft.com/v1.0/users/'+quote(sender, safe='')+'/sendMail',
                 headers={'Authorization': 'Bearer '+token['access_token'], 'client-request-id': str(request_id),

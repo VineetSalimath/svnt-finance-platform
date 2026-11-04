@@ -213,6 +213,24 @@ class ReminderMailTests(TestCase):
             self.assertEqual(EmailDelivery.objects.get().status, 'pending')
 
 
+    def test_all_email_types_record_required_cc_and_show_settings(self):
+        self.policy.summary_weekday = self.today.weekday()
+        self.policy.save()
+        Scope.objects.filter(pk=self.scope.pk).update(expected_billing_date=self.today-timedelta(days=5))
+        with patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':'oversight@example.com,admin@example.com'}):
+            enqueue()
+            mail.queue_digests()
+            self.assertEqual(mail.deliver_pending(self.transport), 3)
+            mail.send_test(self.assigned, uuid.uuid4(), self.admin, self.transport)
+            self.assertEqual(set(EmailDelivery.objects.values_list('kind',flat=True)), {'summary','reminder','overdue','test'})
+            for email in EmailDelivery.objects.all():
+                self.assertEqual(email.cc_addresses, ['oversight@example.com','admin@example.com'])
+            for call in self.transport.send.call_args_list:
+                self.assertEqual(call.kwargs['cc'], ['oversight@example.com','admin@example.com'])
+            response = self.client.get('/pending-billing/settings/')
+            self.assertContains(response, 'Always copy:')
+            self.assertContains(response, 'oversight@example.com, admin@example.com')
+
     def test_calendar_due_dates_and_five_day_overdue_intervals(self):
         due = date(2026, 11, 2)
         self.scope.next_follow_up = due
@@ -361,6 +379,32 @@ class OutlookTransportTests(TestCase):
             self.assertEqual(self.send()[0], 'blocked')
             self.assertEqual(self.send(test=True)[0], 'accepted')
         self.post.assert_called_once()
+
+    def test_required_cc_applies_to_regular_and_test_mail_without_duplicates(self):
+        with patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':
+                'Oversight@example.com, owner@example.com,oversight@example.com,admin@example.com'}):
+            for test in (False, True):
+                with self.subTest(test=test):
+                    self.assertEqual(self.send(test=test)[0], 'accepted')
+                    payload = self.post.call_args.kwargs['json']['message']
+                    self.assertEqual(payload['ccRecipients'], [{'emailAddress':{'address':'oversight@example.com'}},
+                                                              {'emailAddress':{'address':'admin@example.com'}}])
+                    self.assertEqual(payload['toRecipients'], [{'emailAddress':{'address':'owner@example.com'}}])
+
+    def test_invalid_or_external_required_cc_blocks_submission(self):
+        for value in ('bad-address', 'reviewer@outside.com', 'reviewer@example.com,'):
+            with self.subTest(value=value), patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':value}):
+                self.assertFalse(outlook.configuration()['ready'])
+                self.assertEqual(self.send()[0], 'blocked')
+        self.client.assert_not_called()
+        self.post.assert_not_called()
+
+    def test_caller_cannot_omit_required_cc(self):
+        with patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':'oversight@example.com'}):
+            result = outlook.OutlookTransport().send('finance@example.com','owner@example.com','Subject','Body',
+                request_id=uuid.uuid4(),cc=[])
+            self.assertEqual(result[0], 'blocked')
+        self.post.assert_not_called()
 
     def test_token_failure_does_not_submit_email_or_expose_details(self):
         self.client.return_value.acquire_token_for_client.return_value = {'error':'synthetic-private-error'}

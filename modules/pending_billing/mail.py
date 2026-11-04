@@ -7,7 +7,7 @@ from django.utils import timezone
 from .access import allowed, require, visible_scopes
 from .models import EmailDelivery, Notification, ReminderPolicy, Scope
 from .notifications import KINDS, LABELS, dates_snapshot, eligible, reason_for_kind
-from .outlook import OutlookTransport, configuration, internal_address
+from .outlook import OutlookTransport, configuration, internal_address, effective_cc
 from .services import audit
 
 TEST_SUBJECT = 'SVNT Finance — Outlook reminder connection test'
@@ -129,17 +129,19 @@ def deliver_one(email_id, transport=None):
                 email.subject, email.body = content(recipient, scopes, policy, today, config, email.kind)
     if permitted:
         # Persist exactly what is submitted; changes after this point are never retried automatically.
-        EmailDelivery.objects.filter(pk=email.pk).update(subject=email.subject, body=email.body)
+        email.cc_addresses = effective_cc(email.recipient_address, config)
+        EmailDelivery.objects.filter(pk=email.pk).update(subject=email.subject, body=email.body, cc_addresses=email.cc_addresses)
         try:
             state, result, provider_id = (transport or OutlookTransport()).send(
-                email.sender, email.recipient_address, email.subject, email.body, request_id=email.pk, test=email.kind == 'test')
+                email.sender, email.recipient_address, email.subject, email.body, request_id=email.pk,
+                test=email.kind == 'test', cc=email.cc_addresses)
         except Exception:
             state, result = 'uncertain', 'Submission outcome is uncertain. Check Microsoft message trace before any resend.'
     with transaction.atomic():
         EmailDelivery.objects.filter(pk=email.pk).update(status=state, result=result, request_id=provider_id,
             accepted_at=timezone.now() if state == 'accepted' else None)
         audit(None, email.actor, 'email_delivery_result', {'email': str(email.pk), 'kind': email.kind,
-            'recipient': recipient.pk, 'status': state, 'result': result, 'request_id': provider_id})
+            'recipient': recipient.pk, 'cc': email.cc_addresses, 'status': state, 'result': result, 'request_id': provider_id})
     return True
 
 

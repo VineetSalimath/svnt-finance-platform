@@ -5,6 +5,8 @@
 <section class="card">
   <h2>Outlook connection</h2>
   <p><strong>Sender:</strong> {{ connection.sender|default:'Not configured' }}</p>
+  <p><strong>Always copy:</strong> {{ connection.required_cc|join:', '|default:'None configured' }}</p>
+  {% if connection.required_cc %}<p>These addresses receive all billing emails, including tests. An address already in To is omitted from CC to avoid duplicate copies.</p>{% endif %}
   <p><strong>Status:</strong> {% if connection.ready %}Configured locally · {{ connection.mode|title }} mode · confirm with a test email{% else %}Not connected for sending{% endif %}</p>
   {% if not connection.enabled %}<p>Email sending is disabled on the server.</p>{% endif %}
   <ul>{% for issue in connection.issues %}<li>{{ issue }}</li>{% endfor %}</ul>
@@ -33,6 +35,6 @@
 </section>
 <section class="card"><h2>Email delivery history</h2>
   <p>Accepted means Microsoft accepted the request, not confirmed inbox delivery. Uncertain or interrupted attempts are not automatically resent.</p>
-  {% for delivery in deliveries %}<details><summary>{{ delivery.created_at }} · {{ delivery.get_kind_display }} · {{ delivery.recipient_address }} · {{ delivery.status }}</summary><p>From {{ delivery.sender }} · {{ delivery.result }}</p>{% if delivery.request_id %}<p>Microsoft request reference: {{ delivery.request_id }}</p>{% endif %}<p><strong>{{ delivery.subject }}</strong></p><pre>{{ delivery.body }}</pre></details>{% empty %}<p>No email attempts yet.</p>{% endfor %}
+  {% for delivery in deliveries %}<details><summary>{{ delivery.created_at }} · {{ delivery.get_kind_display }} · {{ delivery.recipient_address }} · {{ delivery.status }}</summary><p>From {{ delivery.sender }} · {{ delivery.result }}</p><p>CC: {% if delivery.cc_addresses == None %}Not recorded{% else %}{{ delivery.cc_addresses|join:', '|default:'None' }}{% endif %}</p>{% if delivery.request_id %}<p>Microsoft request reference: {{ delivery.request_id }}</p>{% endif %}<p><strong>{{ delivery.subject }}</strong></p><pre>{{ delivery.body }}</pre></details>{% empty %}<p>No email attempts yet.</p>{% endfor %}
 </section>
 {% endblock %}
