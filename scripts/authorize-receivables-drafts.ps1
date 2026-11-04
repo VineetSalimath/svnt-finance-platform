@@ -16,9 +16,18 @@ $draftPrincipals = @(Get-ServicePrincipal | Where-Object { $_.AppId.ToString() -
 if ($draftPrincipals.Count -ne 1) { throw 'Cannot uniquely find the configured reminder app in Exchange. Verify the Enterprise Application Object ID.' }
 $draftScopeName = 'SVNT Receivables Draft Mailbox'
 $draftScope = Get-ManagementScope -Identity $draftScopeName -ErrorAction SilentlyContinue
+if (-not $draftScope) {
+    # Exchange rejects a second scope with the same filter. Reuse the scope
+    # previously created for Rehman's Mail.Send assignment after verifying it.
+    $draftScope = Get-ManagementScope -Identity 'SVNT Finance Reminder Mailbox' -ErrorAction SilentlyContinue
+}
 if (-not $draftScope) { $draftScope = New-ManagementScope -Name $draftScopeName -RecipientRestrictionFilter "PrimarySmtpAddress -eq 'rehman@svntech.com'" }
-$draftRecipients = @(Get-Recipient -RecipientPreviewFilter $draftScope.RecipientFilter)
+$draftScopeName = $draftScope.Name
+$draftFilter = ($draftScope.RecipientFilter.ToString() -replace '[\s()]', '').ToLowerInvariant()
+if ($draftFilter -ne "primarysmtpaddress-eq'rehman@svntech.com'") { throw 'Existing scope is not restricted explicitly to Rehman. No permission was granted or scope changed.' }
+$draftRecipients = @(Get-Recipient -RecipientPreviewFilter $draftScope.RecipientFilter -ResultSize Unlimited)
 if ($draftRecipients.Count -ne 1 -or $draftRecipients[0].PrimarySmtpAddress.ToString() -ne 'rehman@svntech.com') { throw 'Draft permission scope must contain Rehman only. No existing scope was changed.' }
+Write-Host ('Using verified Rehman mailbox scope: ' + $draftScopeName)
 $draftAssignmentName = 'SVNT Receivables Draft ReadWrite'
 if (-not (Get-ManagementRoleAssignment -Identity $draftAssignmentName -ErrorAction SilentlyContinue)) {
     New-ManagementRoleAssignment -Name $draftAssignmentName -Role 'Application Mail.ReadWrite' -App $draftPrincipals[0].Identity -CustomResourceScope $draftScopeName | Out-Null

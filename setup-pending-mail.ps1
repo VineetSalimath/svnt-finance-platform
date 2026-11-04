@@ -3,6 +3,9 @@ $ErrorActionPreference = 'Stop'
 $env:PSModulePath = Join-Path $PSHOME 'Modules'
 Set-Location -LiteralPath $PSScriptRoot
 $mailData = Join-Path $PSScriptRoot 'var'
+if (-not $PrepareOnly -and (Test-Path -LiteralPath (Join-Path $mailData 'mail-paused'))) {
+    throw 'All Finance mail is paused. This setup cannot activate a schedule while paused. Use -PrepareOnly to prepare a disabled task; resume only after explicit authorization.'
+}
 $mailPython = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $mailPython)) { throw 'Run this script from the installed Finance platform with its .venv.' }
 if ((Get-TimeZone).Id -ne 'India Standard Time') { throw 'This local schedule expects the Windows timezone India Standard Time.' }
