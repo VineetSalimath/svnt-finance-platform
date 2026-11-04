@@ -20,12 +20,13 @@ COMMON = {'Project No': 'project_no', 'Finacial Year': 'financial_year', 'Financ
     'Salesperson': 'source_salesperson', 'Status': 'source_status', 'Followuped Person': 'source_followup_person',
     'Last Followup Date': 'last_follow_up', 'Expected Closure date': 'expected_billing_date',
     'Closure date': 'expected_billing_date', 'Remarks': 'remarks', 'Remarks by Project Managers': 'pm_remarks',
-    'Customer PO Number': 'customer_po_number'}
+    'Customer PO Number': 'customer_po_number', 'PO Number': 'customer_po_number'}
 SHEETS = {'Supply Project List': ('supply', {**COMMON, 'PO Basic Value': 'supply_po', 'Invoice Basic': 'opening_supply_billed'}),
     'SITC 26-27 Project List': ('sitc', {**COMMON, 'Supply PO Basic': 'supply_po', 'Service PO Basic': 'service_po',
                                                'Supply Invoice Basic': 'opening_supply_billed'})}
 MONEY = {'supply_po', 'service_po', 'opening_supply_billed'}
 DATES = {'po_date', 'last_follow_up', 'expected_billing_date'}
+PO_CONFIRMATION_NOTES = {'mail confimation', 'mail confirmation', 'verbal confirmation', 'customer confirmation'}
 
 
 def missing(value):
@@ -111,6 +112,8 @@ def parse_workbook(data):
                 if source_status in ['completed', 'short closed']: issues.append('Closure label requires balance review; not automatically closed')
                 elif source_status and source_status not in ['need to followup', 'hold']: issues.append('Unrecognized status; choose a tracker status')
                 if not proposed.get('customer_po_number'): issues.append('Missing Customer PO Number')
+                elif normalize(proposed['customer_po_number']) in PO_CONFIRMATION_NOTES:
+                    issues.append('PO field contains a confirmation note; supply an actual PO reference or review individually')
                 if not proposed.get('project_no'): issues.append('Missing Project No')
                 if not proposed.get('customer'): issues.append('Missing customer')
                 if not proposed.get('company'): issues.append('Missing company')

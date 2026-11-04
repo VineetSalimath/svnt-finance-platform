@@ -13,15 +13,15 @@ from modules.pending_billing.services import link_invoice
 import test_pending_billing as fixtures
 
 
-def workbook(rows, kind='supply'):
+def workbook(rows, kind='supply', po_header='Customer PO Number', both_po_headers=False):
     book = Workbook()
     sheet = book.active
     sheet.title = 'Supply Project List' if kind == 'supply' else 'SITC 26-27 Project List'
-    headers = ['Project No', 'Company', 'Customer', 'Customer PO Number',
+    headers = ['Project No', 'Company', 'Customer', po_header,
                'PO Basic Value' if kind == 'supply' else 'Supply PO Basic',
                'Invoice Basic' if kind == 'supply' else 'Supply Invoice Basic',
                'Balance to be billed', 'Status', 'Project Name', 'Remarks']
-    sheet.append(headers)
+    sheet.append(headers+(['Customer PO Number'] if both_po_headers else []))
     defaults = dict(zip(headers, ['NEW-1', 'Entity', 'Synthetic', 'PO-NEW', 1000, 200, 800,
                                  'Need to Followup', 'New project', 'Workbook note']))
     for changes in rows:
@@ -37,6 +37,39 @@ class WorkbookUpdateTests(TestCase):
     make_scope = fixtures.PendingBillingTests.make_scope
     make_invoice = fixtures.PendingBillingTests.make_invoice
     link_form = fixtures.PendingBillingTests.link_form
+
+    def test_po_number_alias_imports_and_matches_both_detail_types(self):
+        for kind in ('supply', 'sitc'):
+            with self.subTest(kind=kind):
+                first=importing.preview_import(workbook([{'Project No':'ALIAS-'+kind}],kind,po_header='PO Number'),
+                                               'alias.xlsx',self.admin)
+                self.assertEqual(self.approve(first),1)
+                importing.commit_import(first,self.admin)
+                original=first.rows.get().scope
+                self.assertEqual(original.customer_po_number,'PO-NEW')
+                second=importing.preview_import(workbook([{'Project No':'ALIAS-'+kind,
+                    'Invoice Basic' if kind=='supply' else 'Supply Invoice Basic':400,'Balance to be billed':600}],kind),
+                    'updated-canonical.xlsx',self.admin)
+                self.assertEqual(second.rows.get().plan['target'],str(original.pk))
+                self.assertEqual(self.approve(second),1)
+                importing.commit_import(second,self.admin)
+                original.refresh_from_db()
+                self.assertEqual(original.opening_supply_billed,Decimal('400'))
+                self.assertEqual(Scope.objects.filter(project_no='ALIAS-'+kind).count(),1)
+
+    def test_both_po_headers_are_rejected_as_ambiguous(self):
+        with self.assertRaisesMessage(ValidationError,'Ambiguous duplicate column mappings'):
+            importing.parse_workbook(workbook([{}],po_header='PO Number',both_po_headers=True))
+
+    def test_confirmation_notes_require_individual_review(self):
+        for note in ('Mail confimation','Mail confirmation','Verbal confirmation','Customer confirmation'):
+            with self.subTest(note=note):
+                batch=importing.preview_import(workbook([{'PO Number':note}],po_header='PO Number'),
+                                              'confirmation.xlsx',self.admin)
+                row=batch.rows.get()
+                self.assertEqual(row.proposed['customer_po_number'],note)
+                self.assertIn('confirmation note', ' '.join(row.review_issues))
+                self.assertEqual(self.approve(batch),0)
 
     def preview(self, rows, kind='supply'):
         return importing.preview_import(workbook(rows, kind), 'updated.xlsx', self.admin)

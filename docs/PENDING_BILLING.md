@@ -121,7 +121,7 @@ Use `--role none` to remove these role groups. Other groups, direct permissions 
 ## Import operations
 
 1. Open Workbook imports and upload an XLSX of up to 10 MB. The parser caps expanded ZIP size, file count and detail dimensions.
-2. Review recognized sheets and column mappings. Only the two named detail sheets become records. Summary/total/repeated-header rows are excluded.
+2. Review recognized sheets and column mappings. Only the two named detail sheets become records. Summary/total/repeated-header rows are excluded. Both `Customer PO Number` and `PO Number` map to the customer PO reference; a sheet containing both is rejected as ambiguous. Confirmation notes such as `Mail confimation`, `Mail confirmation`, `Verbal confirmation` or `Customer confirmation` in the PO field require individual review and are not bulk-approved.
 3. Inspect source cells, cached values, formulas, proposed values and issues. Blanks, `-`, `Not Updated`, `N/A` and `NA` are missing. Ambiguous date strings and invalid amounts are flagged and kept in raw source data. No formula is executed by the importer.
 4. Use **Approve all valid rows** to approve pending rows across every page that have complete identifying/basic-value fields, no parser/balance/duplicate issues and a safe create/update plan. Owner assignment and opening verification are post-import tasks, not reasons to review every otherwise valid row. Explicit exclusions are preserved.
 5. The default **Only rows needing review** view shows pending exceptions. Inspect proposed before/after changes, approve or exclude each remaining row with a reason. Ambiguous matches and conflicts with invoice/adjustment history cannot be approved: exclude them, correct the workbook or existing record, then upload a revised file.
