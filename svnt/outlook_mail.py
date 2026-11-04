@@ -44,6 +44,9 @@ def configuration(module):
     domains = value('internal_domains') or (sender.rsplit('@', 1)[-1] if '@' in sender else '')
     domains = {part.strip().lower() for part in domains.split(',') if part.strip()}
     cc_value = os.environ.get(prefix+'REQUIRED_CC', profile.get('required_cc', []))
+    # Receivables uses only per-record owner CC; old fixed-CC settings must not
+    # reintroduce billing oversight recipients after the policy correction.
+    if module == 'receivables': cc_value = []
     if isinstance(cc_value, str): cc_value = cc_value.split(',') if cc_value.strip() else []
     required_cc = []
     if not isinstance(cc_value, list):

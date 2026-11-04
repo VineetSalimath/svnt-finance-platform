@@ -21,12 +21,14 @@ class DraftTransport:
         config=draft_connection()
         if not config['ready'] or draft.sender!=config['sender']:
             return 'blocked','Outlook draft saving is paused or not configured.','',''
-        from .customer_mail import addresses, FIXED_CC
+        from .customer_mail import addresses
         try:
             to=addresses(draft.to_addresses,external=True)
-            cc=addresses(draft.cc_addresses)
-            if not set(FIXED_CC)<=set(cc) or any(a.rsplit('@',1)[-1]!='svntech.com' for a in cc):
-                return 'blocked','Required internal CC recipients are missing or invalid.','',''
+            cc=addresses(draft.cc_addresses) if draft.cc_addresses else []
+            owner=draft.owner
+            expected=sorted({owner.email.strip().lower()}-set(to)) if owner and owner.is_active and owner.email else None
+            if expected is None or cc!=expected or any(a.rsplit('@',1)[-1]!='svntech.com' for a in cc):
+                return 'blocked','Receivables CC must contain only the current project owner.','',''
             client=msal.ConfidentialClientApplication(config['client_id'],authority='https://login.microsoftonline.com/'+config['tenant_id'],
                 client_credential=os.environ[MODULES['receivables'][0]+'CLIENT_SECRET'],timeout=10,enable_pii_log=False)
             token=client.acquire_token_for_client(scopes=['https://graph.microsoft.com/.default'])

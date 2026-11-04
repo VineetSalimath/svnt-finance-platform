@@ -231,7 +231,7 @@ class ReminderPolicy(models.Model):
     followup_interval_days = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1)])
     summary_weekday = models.PositiveSmallIntegerField(default=4)
     send_after = models.TimeField(default=time(9,30))
-    required_cc = models.TextField(default='vineet@svntech.com,amcsupport@svntech.com')
+    required_cc = models.TextField(default='', blank=True)
     email_enabled = models.BooleanField(default=False)
     team = models.ManyToManyField(settings.AUTH_USER_MODEL, related_name='tracker_notification_policies', blank=True)
     escalation_enabled = models.BooleanField(default=False)

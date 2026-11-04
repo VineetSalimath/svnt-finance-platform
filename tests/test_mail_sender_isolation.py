@@ -56,7 +56,8 @@ class MailSenderIsolationTests(TestCase):
         self.auth.assert_not_called()
 
     def test_billing_cc_does_not_apply_to_receivables(self):
-        with patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':'oversight@example.test,admin@example.test'}):
+        with patch.dict(os.environ, {'SVNT_PENDING_MAIL_REQUIRED_CC':'oversight@example.test,admin@example.test',
+                                   'SVNT_RECEIVABLES_MAIL_REQUIRED_CC':'oversight@example.test,admin@example.test'}):
             pending.OutlookTransport().send('billing@example.test','staff@example.test','S','B',request_id=uuid.uuid4())
             self.assertEqual(len(self.post.call_args.kwargs['json']['message']['ccRecipients']),2)
             receivables.OutlookTransport().send('rehman@example.test','staff@example.test','S','B',request_id=uuid.uuid4())

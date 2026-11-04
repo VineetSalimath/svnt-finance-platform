@@ -47,7 +47,7 @@ class CustomerMailTests(TestCase):
             draft=self.draft();assert customer.prepare_drafts(self.admin)==(0,0);post.assert_not_called()
         assert draft.snapshot['rows'][0]['outstanding']=='75.00'
         assert draft.snapshot['rows'][0]['days_outstanding']==40 and draft.snapshot['rows'][0]['days_overdue']==0
-        assert set(draft.cc_addresses)=={'owner@svntech.com','vineet@svntech.com','amcsupport@svntech.com'}
+        assert draft.cc_addresses==['owner@svntech.com']
         assert 'PRIVATE INTERNAL NOTE' not in draft.body_html and 'PO-1' in draft.body_html
         assert 'Days since invoice' in draft.body_html and 'Days overdue' in draft.body_html
         assert Notification.objects.count()==0
@@ -143,7 +143,8 @@ class CustomerMailTests(TestCase):
         fake=Fake();assert deliver_pending(fake)==2 and deliver_pending(fake)==0
         assert len(fake.calls)==2
         assert any('Friday summary' in c[1] for c in fake.calls) and any('Due-date reminder' in c[1] for c in fake.calls)
-        assert all('vineet@svntech.com' in c[3] and 'amcsupport@svntech.com' in c[3] for c in fake.calls)
+        # Owner already receives these notices in To, so no duplicate CC.
+        assert all(c[3]==[] for c in fake.calls)
 
     def test_pause_does_not_queue_email_or_outlook_drafts(self):
         ReminderPolicy.objects.create(pk=1,enabled=True,email_enabled=True)
@@ -188,3 +189,19 @@ class CustomerMailTests(TestCase):
         assert deliver_pending(fake)==1
         assert 'Friday summary' in fake.send.call_args.args[1]
         assert Notification.objects.filter(channel='email',kind='reminder',status='suppressed').exists()
+
+    def test_legacy_extra_cc_is_blocked_before_graph(self):
+        draft=self.draft();draft.cc_addresses.append('amcsupport@svntech.com')
+        with patch('modules.receivables.draft_transport.draft_connection',return_value={'ready':True,'sender':'rehman@svntech.com'}),\
+            patch('svnt.outlook_mail.requests.post') as post,patch('svnt.outlook_mail.msal.ConfidentialClientApplication') as auth:
+            assert DraftTransport().create(draft)[0]=='blocked'
+            post.assert_not_called();auth.assert_not_called()
+
+    def test_internal_followup_only_copies_owner_for_team_recipient(self):
+        policy=ReminderPolicy.objects.create(pk=1,enabled=True,email_enabled=True,send_after=time(0),required_cc='amcsupport@svntech.com,vineet@svntech.com')
+        policy.team.add(self.admin)
+        fake=Mock(sender='rehman@svntech.com',request_id='synthetic');fake.send.return_value=('sent','Accepted')
+        enqueue();deliver_pending(fake)
+        team_reminder=next(call for call in fake.send.call_args_list if call.args[0]=='vineet@svntech.com' and 'Due-date reminder' in call.args[1])
+        assert team_reminder.kwargs['cc']==['owner@svntech.com']
+        assert all('amcsupport@svntech.com' not in call.kwargs['cc'] for call in fake.send.call_args_list)

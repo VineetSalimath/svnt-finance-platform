@@ -12,7 +12,6 @@ from .access import allowed
 from .models import CustomerMailProfile, CustomerDraft, Receivable, Retention, ImportLock
 from .services import audit
 
-FIXED_CC = ('vineet@svntech.com', 'amcsupport@svntech.com')
 SENDER = 'rehman@svntech.com'
 
 
@@ -112,7 +111,7 @@ def build_plan(profile,items,today,reason):
             'contact_email':item.contact_email,'movement_ids':sorted(str(m.pk) for m in item.movements.all()),
             'release_conditions':getattr(item,'release_conditions',''),'release_evidence':getattr(item,'release_evidence','')})
     to=addresses(profile.to_addresses,external=True)
-    cc=sorted(set([*FIXED_CC,owner.email.strip().lower()])-set(to))
+    cc=sorted({owner.email.strip().lower()}-set(to))
     snapshot={'template_version':1,'profile_id':str(profile.pk),'profile_version':profile.version,'to':to,'cc':cc,'rows':rows,'as_of':str(today)}
     key=digest([str(profile.pk),owner.pk,items[0].kind])
     subject=('Request for release of retention amount' if items[0].kind=='retention' else 'Request for release of payments')+' - '+profile.customer

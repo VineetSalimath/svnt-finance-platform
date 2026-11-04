@@ -160,7 +160,7 @@ def deliver_pending(transport=None):
             if claimed!=len(ids):
                 transaction.set_rollback(True);continue
         address=notices[0].recipient.email.strip().lower()
-        cc=[a.strip().lower() for a in policy.required_cc.split(',') if a.strip()]
+        cc=[]
         missing_owner=False
         if kind!='summary':
             owner=notices[0].item.owner
