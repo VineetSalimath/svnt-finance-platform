@@ -126,6 +126,7 @@ def dashboard(request):
 @require_http_methods(['GET'])
 def detail(request, pk):
     scope = get_object_or_404(visible_scopes(request.user), pk=pk)
+    from .assignments import recipient_preview
     allocations = list(scope.allocations.select_related('invoice__receivable'))
     for allocation in allocations:
         try: allocation.source_changed = any(getattr(allocation.invoice,k) != v for k,v in gateway.snapshot(allocation.invoice.receivable).items())
@@ -133,7 +134,7 @@ def detail(request, pk):
         allocation.can_view_receivable = gateway.invoices(request.user).filter(pk=allocation.invoice.receivable_id).exists()
     return render(request, 'pending_billing/detail.html', context(request, scope=scope, allocations=allocations,
         fields=[(field.label, getattr(scope, key)) for key,field in ScopeForm(instance=scope).fields.items() if key not in ['version','reason']],
-        source=getattr(scope, 'source_row', None),
+        source=getattr(scope, 'source_row', None), routing=recipient_preview(scope),
         history=Paginator(scope.audit.select_related('actor'), 30).get_page(request.GET.get('history_page')),
         followups=Paginator(scope.followups.select_related('actor'), 20).get_page(request.GET.get('followup_page'))))
 
@@ -151,6 +152,43 @@ def edit(request, pk=None):
             return redirect('pending_billing:detail', pk=result.pk)
         except (ValidationError, IntegrityError) as exc: form.add_error(None, error_message(exc))
     return render(request, 'pending_billing/form.html', context(request, form=form, scope=scope, title='Edit billing scope' if pk else 'Add billing scope'))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET', 'POST'])
+def assign_followup(request, pk):
+    require(request.user, 'manage')
+    from .assignment_forms import AssignmentForm
+    from .assignments import save_assignment
+    scope = get_object_or_404(visible_scopes(request.user), pk=pk)
+    assignment = getattr(scope, 'followup_assignment', None)
+    initial = {'version': scope.version, 'person': assignment.person_id if assignment else scope.owner_id,
+               'team': assignment.team_id if assignment else None}
+    form = AssignmentForm(request.POST if request.method == 'POST' else None, initial=initial)
+    if request.method == 'POST' and form.is_valid():
+        try:
+            save_assignment(scope, form, request.user)
+            messages.success(request, 'Follow-up assignment saved. Project ownership was not changed. No email was sent.')
+            return redirect('pending_billing:detail', pk=scope.pk)
+        except (ValidationError, IntegrityError) as exc: form.add_error(None, error_message(exc))
+    return render(request, 'pending_billing/form.html', context(request, scope=scope, form=form, title='Assign follow-up'))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET'])
+def staff_directory(request):
+    require(request.user, 'admin')
+    from webapp.models import StaffContact, StaffAlias, InternalTeam
+    from .assignments import normalize_name
+    aliases = {a.normalized_name: a for a in StaffAlias.objects.select_related('user', 'team')}
+    source_names = set(Scope.objects.exclude(source_salesperson='').values_list('source_salesperson', flat=True))
+    source_names.update(Scope.objects.exclude(source_followup_person='').values_list('source_followup_person', flat=True))
+    return render(request, 'pending_billing/staff_directory.html', context(request,
+        contacts=StaffContact.objects.select_related('user').order_by('user__first_name'),
+        teams=InternalTeam.objects.order_by('name'),
+        unresolved=sorted(name for name in source_names if normalize_name(name) not in aliases)))
 
 
 @never_cache

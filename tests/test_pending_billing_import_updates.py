@@ -265,7 +265,9 @@ class WorkbookUpdateTests(TestCase):
         self.assertEqual(batch.rows.filter(decision='pending').count(), 2)
 
     def test_legacy_preview_refresh_and_committed_batches_are_immutable(self):
-        batch = self.preview([{}])
+        # Reuse the exact file bytes: XLSX ZIP timestamps can differ between saves.
+        data = workbook([{}])
+        batch = importing.preview_import(data, 'updated.xlsx', self.admin)
         batch.rows.update(plan={})
         response = self.client.get(f'/pending-billing/imports/{batch.pk}/')
         self.assertContains(response, 'Refresh validation first')
@@ -276,4 +278,4 @@ class WorkbookUpdateTests(TestCase):
             with self.assertRaisesMessage(ValidationError, 'already committed'):
                 operation(batch, self.admin)
         with self.assertRaisesMessage(ValidationError, 'already committed'):
-            self.preview([{}])
+            importing.preview_import(data, 'updated.xlsx', self.admin)

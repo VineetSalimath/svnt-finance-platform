@@ -1,0 +1,8 @@
+{% extends 'pending_billing/base.html' %}{% block pending_content %}
+<h1>Staff and follow-up teams</h1>
+<p>Confirmed Outlook directory contacts can be assigned to projects. Their email is stored on their Finance user account. These contacts do not automatically authorize Microsoft sign-in.</p>
+<section class="card"><h2>Confirmed staff</h2><table><tr><th>Name</th><th>Work email</th><th>Verified</th></tr>
+{% for contact in contacts %}<tr><td>{{ contact.user.get_full_name }}</td><td>{{ contact.user.email }}</td><td>{{ contact.verified_at }}</td></tr>{% empty %}<tr><td colspan="3">No contacts confirmed yet.</td></tr>{% endfor %}</table></section>
+<section class="card"><h2>Teams</h2><table><tr><th>Team</th><th>Email</th><th>Address confirmed</th></tr>{% for team in teams %}<tr><td>{{ team.name }}</td><td>{{ team.email }}</td><td>{{ team.email_verified|yesno:'Yes,Needs review' }}</td></tr>{% endfor %}</table></section>
+<section class="card"><h2>Source names needing review</h2><p>Names below have no approved mapping. A historical “Followuped Person” entry is not automatically proof of the current assignee.</p><ul>{% for name in unresolved %}<li>{{ name }}</li>{% empty %}<li>All names on committed records have mappings.</li>{% endfor %}</ul></section>
+{% endblock %}

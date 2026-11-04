@@ -57,6 +57,7 @@ def preview(policy, today=None):
         if not allowed(scope.owner) or not visible_scopes(scope.owner).filter(pk=scope.pk).exists(): continue
         for kind in KINDS:
             if not reason_for_kind(scope, policy, today, kind): continue
+            if kind != 'summary' and hasattr(scope, 'followup_assignment'): continue
             group = groups.setdefault((scope.owner_id, kind), {'recipient': scope.owner, 'kind': kind,
                                                               'kind_label': LABELS[kind], 'scopes': []})
             group['scopes'].append(scope)
@@ -71,6 +72,10 @@ def current_scopes(notices, recipient, policy, today, kind):
     scopes = []
     for notice in notices:
         scope = notice.scope
+        # Assignment-aware delivery is a separate rollout. Never fall back to
+        # emailing the owner when a reviewed follow-up assignment now exists.
+        if kind != 'summary' and hasattr(scope, 'followup_assignment'):
+            continue
         dates_unchanged = kind == 'summary' or notice.trigger_dates == dates_snapshot(scope)
         if (notice.kind == kind and notice.scheduled_date == today and scope.owner_id == recipient.pk and
                 dates_unchanged and eligible(scope, policy, today, kind)):

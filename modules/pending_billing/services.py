@@ -47,6 +47,9 @@ def save_scope(form, actor, existing=None):
     if obj.status == 'closed' and any(not c['verified'] or c['balance'] != 0 for c in obj.components):
         raise ValidationError('Supply billing closure requires a verified zero supply balance. Record an approved short-closure adjustment first.')
     audit(obj, actor, 'edited' if existing else 'created', {'before': before, 'after': serialize(obj), 'reason': form.cleaned_data['reason']})
+    if not existing:
+        from .assignments import initialize_assignment
+        initialize_assignment(obj, actor)
     return obj
 
 

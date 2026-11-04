@@ -31,6 +31,15 @@ class ScopeForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['owner'].queryset = users()
         self.fields['salesperson'].queryset = users()
+        from .assignments import staff_label
+        for field in ['owner', 'salesperson']:
+            self.fields[field].label_from_instance = staff_label
+        self.fields['owner'].label = 'Project owner (accountable salesperson)'
+        self.fields['owner'].help_text = 'Follow-up assignment is separate and can be changed on the record page.'
+        self.fields['salesperson'].label = 'Salesperson attribution (if different)'
+        for field in ['source_salesperson', 'source_followup_person']:
+            self.fields[field].disabled = True
+            self.fields[field].help_text = 'Original workbook value, retained for source history. Use the owner and follow-up assignment controls.'
         self.fields['customer_po_number'].label = 'Customer PO Number'
         self.fields['service_po'].label = 'SITC service PO basic (reference only)'
         self.fields['service_po'].help_text = 'Retained for context. This tracker calculates pending supply billing only.'

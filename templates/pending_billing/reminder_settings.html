@@ -20,6 +20,7 @@
   <p>Saving rules does not install or start a schedule. The reminder job must run at or after this time each day. With the local Windows schedule, the computer must be on and the configured Windows user signed in; the browser need not be open.</p>
 </section>
 <section class="card"><h2>Preview owner emails</h2>
+  <p>Records with the new follow-up assignment use the To/CC preview on their record page. Their scheduled follow-up delivery is held until the assignment-aware delivery upgrade is complete. Weekly owner summaries remain separate. All local emails remain paused.</p>
   <form method="get"><label>Preview date <input type="date" name="preview_date" value="{{ preview_date|date:'Y-m-d' }}"></label><button>Preview</button> <a href="?preview_date={{ next_summary_date|date:'Y-m-d' }}">Preview next weekly summary</a></form>
   <p>This preview does not queue or send email. It shows records eligible under the saved rules, even while reminders are disabled.</p>
   {% if missing_owner %}<p><strong>{{ missing_owner }} open records have no internal owner.</strong> Assign owners before reminders can reach the right people.</p>{% endif %}

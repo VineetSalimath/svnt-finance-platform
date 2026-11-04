@@ -1,0 +1,29 @@
+# Staff identity and follow-up assignments
+
+The first architecture implementation adds verified staff contacts, approved source-name aliases and independent Pending Billing follow-up assignments. Existing UUIDs, imported source cells and financial values are retained.
+
+## Identity and access
+
+StaffContact stores the Outlook directory object ID, confirmed email and evidence. The delivery address remains on the Django user record. StaffAlias maps an explicitly reviewed normalized workbook name to either a user or an InternalTeam. Unique and check constraints reject duplicate aliases and mixed targets.
+
+Contacts created through `import_staff_contacts` have unusable passwords, are not administrators and receive only Pending Billing access/follow-up permissions. They are not automatically linked to Entra sign-in. Directory evidence alone does not establish sign-in authorization; use the existing explicit Entra linking workflow when onboarding staff.
+
+InternalTeam stores an approved mailbox and explicit membership. Teams are not shared user accounts. Team members need Pending Billing permission before assignment membership makes records visible. Removing membership or deactivating a team removes assignment-derived access.
+
+## Ownership and assignment
+
+Scope.owner is the accountable project owner. FollowUpAssignment references a scope and either a person, a team or an explicit unresolved state. The assignment has its own UUID; changes use the scope version for concurrency checks and write before/after audit entries. Reassignment does not change ownership, balances or dates.
+
+On new record creation, approved salesperson aliases fill missing owner/salesperson fields. Approved follow-up aliases establish the initial assignment. If the source follow-up field is empty, the initial assignment defaults to the owner. An unknown or multi-person source name is held for review rather than silently falling back. Re-importing existing records preserves current owners and assignments.
+
+Original salesperson/follow-up text is read-only in the scope form and remains in import history. Administrators can view confirmed contacts and unmapped names at `/pending-billing/staff/` and change assignments from each record.
+
+## Email status
+
+All local sending remains paused. The new recipient preview is read-only: To is the person/team; CC is the project owner, Vineet and Sampath, deduplicated against To. Unresolved owners, unavailable users or unverified team mailboxes produce visible issues.
+
+This phase does not replace the delivery engine with assignment-aware sending. The legacy sender deliberately excludes follow-up records that have a FollowUpAssignment, including stale queued notices, so it cannot fall back to mailing the owner. Weekly summaries remain a separate owner-based workflow. Complete and test assignment-aware delivery, grouping, recipient-change checks and CC audit before resuming mail. No test or scheduled email is authorized by contact import.
+
+## Subsequent architecture phases
+
+Receivables upload/paste updates, shared company/customer/project/PO masters, persistent reconciliation detail, cross-module reporting views, and measured SQL tuning remain separate work. This first phase creates no financial migrations or PostgreSQL cutover and does not commit staged receivables imports.

@@ -318,6 +318,9 @@ def commit_import(batch, actor):
             scope = Scope(created_by=actor, **row.proposed)
         scope.full_clean(); scope.save()
         row.scope = scope; row.save(update_fields=['scope'])
+        if not before:
+            from .assignments import initialize_assignment
+            initialize_assignment(scope, actor)
         audit(scope, actor, 'import_updated' if before else 'imported_unverified', {'batch': str(batch.pk), 'sheet': row.sheet, 'row': row.row_number,
              'before': before, 'after': serialize(scope), 'plan': row.plan,
              'review_note': row.review_note, 'issues': row.issues})
