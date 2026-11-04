@@ -1,14 +1,14 @@
 # Outlook reminders for Pending Billing
 
-Pending Billing can send one internal email summary per owner per day using Microsoft Graph. It sends only to active platform users with Pending Billing access and email addresses in the configured company domains. Customer contact fields are never used. Email sending and scheduled summaries are off by default; the transport defaults to test mode. The Outlook desktop app does not need to be open.
+Pending Billing sends three separate types of internal email using Microsoft Graph: a Friday summary of all open assigned records, reminders on their billing/follow-up due dates, and overdue follow-ups every five calendar days. Each owner receives at most one email of each type per day, containing only their eligible records. A Friday summary does not suppress other alerts. Only active platform users with Pending Billing access and company email addresses receive messages; customer contact fields are never used. Email sending is off by default and the transport defaults to test mode. The Outlook desktop app does not need to be open.
 
 ## What is available locally
 
 Open Pending Billing > Reminder settings as a module administrator:
 
 - View the sender and connection readiness without exposing credentials.
-- Preview owner summaries without writing notifications or sending mail.
-- Set upcoming-day, repeat-day and stale-follow-up rules, weekdays, and earliest send time in Asia/Kolkata.
+- Preview separate owner emails for any selected date without writing notifications or sending mail.
+- Set the weekly summary day, overdue interval and earliest send time in Asia/Kolkata. Due-date reminders always trigger on the date itself, including weekends.
 - Send an explicitly confirmed, data-free test to a selected internal user once the Microsoft connection is configured.
 - Inspect submitted message content and delivery outcomes.
 
@@ -23,13 +23,13 @@ Platform admin rights do not grant Microsoft 365/Exchange administrator rights. 
 3. Authorize app-only sending restricted to the approved mailbox. Prefer Exchange Online **RBAC for Applications**, assigning the **Application Mail.Send** role with a resource scope containing only that mailbox, and test authorization. Do not add a parallel tenant-wide Mail.Send grant: Entra grants and scoped Exchange RBAC grants are additive. The application does not need mailbox read access.
 4. Provide the tenant ID and application/client ID. Create an application credential and enter its secret VALUE in the protected server/service environment. Never put secrets in this document, Git, chat, a screenshot or the nonsecret JSON profile. The initial transport supports a client secret; monitor its expiry and rotate it through the protected environment.
 5. Start in test mode and send a data-free test only to the staff member explicitly selected in the UI. Confirm actual receipt or check Microsoft message trace. Acceptance by Graph is not delivery confirmation.
-6. After the test and rules are accepted, switch the server to live mode, enable summaries in Reminder settings and configure the approved server scheduler. No schedule is installed automatically.
+6. After the test and rules are accepted, switch the scheduler to live mode and enable email rules. The local Windows setup below installs the approved schedule; saving rules in the web UI alone does not install it.
 
 References: [Graph sendMail](https://learn.microsoft.com/en-us/graph/api/user-sendmail?view=graph-rest-1.0), [Exchange application RBAC](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac), [MSAL client credentials](https://learn.microsoft.com/en-us/entra/msal/python/advanced/client-credentials).
 
 ## Server configuration
 
-Optional nonsecret file: `SVNT_DATA_DIR/pending-mail.local.json`. It can hold `sender`, `tenant_id`, `client_id`, `internal_domains` (comma-separated) and `base_url`. Corresponding environment variables override profile fields. The secret, sending switch and mode are read only from the process environment. Existing Microsoft sign-in credentials are never reused.
+Optional nonsecret file: `SVNT_DATA_DIR/pending-mail.local.json`. It can hold `sender`, `tenant_id`, `client_id`, `internal_domains` (comma-separated) and `base_url`. Corresponding environment variables override profile fields. The Python transport reads the secret, sending switch and mode only from its process environment. The Windows launcher/job can load a separately encrypted mail credential into that environment. Existing Microsoft sign-in credentials are never reused.
 
 | Variable | Meaning |
 |---|---|
@@ -40,7 +40,7 @@ Optional nonsecret file: `SVNT_DATA_DIR/pending-mail.local.json`. It can hold `s
 | `SVNT_PENDING_MAIL_INTERNAL_DOMAINS` | Comma-separated allowed company email domains; defaults to the sender's domain |
 | `SVNT_PENDING_MAIL_BASE_URL` | Staff-accessible HTTPS address; unsafe/missing/localhost URLs are omitted from messages |
 | `SVNT_PENDING_MAIL_ENABLED` | Set to `1` only after authorization to permit transport calls |
-| `SVNT_PENDING_MAIL_MODE` | `test` (default) allows only explicit UI tests; `live` additionally allows scheduled summaries |
+| `SVNT_PENDING_MAIL_MODE` | `test` (default) allows only explicit UI tests; `live` additionally allows scheduled emails |
 
 Restart the server after changing its environment. Set the same protected environment for the scheduler's process. The local main platform uses port 8000; the separate port 8017 acceptance site and its data are not configured by this change. A localhost link is unusable on staff members' computers, so it is not included in emails.
 
@@ -50,12 +50,25 @@ Use the main installation's Python environment and data directory. A plain invoc
 
 ```powershell
 python manage.py pending_billing_reminders --preview
+python manage.py pending_billing_reminders --preview --date 2026-11-06
 python manage.py pending_billing_reminders
 python manage.py pending_billing_reminders --deliver
 ```
 
-Schedule the last command once per working day at or after the saved send time (initial UI default 09:30 Asia/Kolkata), under the approved service account. The machine and server-side data must be available. Scheduling is an administrator deployment task, not a Codex chat automation. New records added after a daily summary may need attention in-app until a subsequent eligible reminder; the one-summary-per-owner/day rule is deliberate.
+Run the job every calendar day at or after 09:30 Asia/Kolkata. It selects which types apply that day. For each record, overdue follow-ups occur on days 5, 10, 15, etc. after its earliest overdue billing/follow-up date. Changing either date invalidates queued alerts and recalculates future eligibility. Closing a record stops all three types. Records with no dates can appear in the weekly summary but do not generate date alerts. The old upcoming/stale/repeat/weekday-only fields are retained for history and no longer control scheduling.
 
-Queueing honors the per-record repeat interval. Owner summaries are unique by owner and calendar day. Multiple runs cannot resend a claimed attempt. Pending summaries are revalidated before submission. Stale dates, removed access, reassigned records, changed recipient addresses and disabled rules suppress or defer delivery. Test submissions have a unique form request key to prevent repeated POSTs from sending duplicates.
+For the local Windows installation, run from your usual Windows account:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "B:\svnt-finance-platform\setup-pending-mail.ps1"
+```
+
+This prompts for the reminder app secret VALUE with hidden input, stores it using Windows DPAPI under `var/credentials/pending-mail-secret.dpapi.json`, restricts the credential directory to your Windows account and SYSTEM, enables the approved Friday/5-day rules, and registers **SVNT Finance Pending Billing**. The daily task starts tomorrow at 09:30, runs hidden under the same signed-in Windows user and never sends during setup. It requires Windows timezone **India Standard Time**, the computer on and that user signed in. It does not require the web server or browser to be open. `-PrepareOnly` registers the task disabled without requesting a secret or changing the database rules. Do not run the setup script from the separate acceptance-test installation.
+
+The task uses `scripts/run-pending-mail.ps1`, which loads only the mail application's encrypted credential and records execution counts in `var/pending-mail-job.log`. Run it with `-Preview` for a read-only current-day check. `start-microsoft.ps1` also loads this saved mail credential on the next server start so the settings page reflects the connection. Rotate an expired secret by running setup again. No secret belongs in Git, JSON profiles, chat, command arguments or logs.
+
+Windows can start a missed job later the same day. The application uses the current date; it does not send catch-up emails for earlier dates when the computer was off. A missed overdue checkpoint waits until the next eligible five-day checkpoint, and a missed weekly summary waits until the next summary day. Use an always-on service host if those gaps are unacceptable. Changing the UI send time also requires moving the Windows task time to match; an earlier task will not deliver before the policy time. Disable the Windows task or uncheck email delivery in Reminder settings to pause sending.
+
+Emails are unique by owner, calendar day and type. Repeated runs cannot resend a claimed attempt. New records or due-date changes after that owner's email was sent are visible in the app but cannot cause a second email of the same type that day. Pending emails are revalidated before submission. Stale dates, removed access, reassigned records, changed recipient addresses and disabled rules suppress or defer delivery. Legacy pending combined summaries are suppressed during migration; accepted mail history is retained. Test submissions have a unique form request key to prevent repeated POSTs from sending duplicates.
 
 Statuses: `pending`, `sending`, `accepted`, `blocked`, `failed`, `uncertain`, `suppressed`. HTTP 202 means accepted for processing, not inbox delivery. There is no invented delivered/read status. Microsoft request references and exact submitted text are retained for investigation. Timeout, process interruption or server errors may leave an uncertain outcome; do not automatically retry. Check Sent Items/message trace before any manually authorized resend. No retry button, external escalation recipients, automatic customer emails or WhatsApp delivery is included.

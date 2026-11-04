@@ -10,7 +10,10 @@ foreach ($taskField in @('tenant_id', 'client_id', 'user_object_id', 'local_user
 # Only these process variables are changed. The remembered credential is DPAPI ciphertext under private runtime storage.
 . (Join-Path $PSScriptRoot 'scripts\entra-secret.ps1')
 $taskNames = @('SVNT_ENV','SVNT_ALLOWED_HOSTS','SVNT_ENTRA_ENABLED','SVNT_LOCAL_LOGIN_ENABLED',
-    'SVNT_ENTRA_TENANT_ID','SVNT_ENTRA_CLIENT_ID','SVNT_ENTRA_CLIENT_SECRET','SVNT_ENTRA_REDIRECT_URI')
+    'SVNT_ENTRA_TENANT_ID','SVNT_ENTRA_CLIENT_ID','SVNT_ENTRA_CLIENT_SECRET','SVNT_ENTRA_REDIRECT_URI',
+    'SVNT_PENDING_MAIL_TENANT_ID','SVNT_PENDING_MAIL_CLIENT_ID','SVNT_PENDING_MAIL_CLIENT_SECRET',
+    'SVNT_PENDING_MAIL_SENDER','SVNT_PENDING_MAIL_INTERNAL_DOMAINS','SVNT_PENDING_MAIL_BASE_URL',
+    'SVNT_PENDING_MAIL_ENABLED','SVNT_PENDING_MAIL_MODE')
 $taskPrevious = @{}
 foreach ($taskName in $taskNames) { $taskPrevious[$taskName] = [Environment]::GetEnvironmentVariable($taskName, 'Process') }
 try {
@@ -24,6 +27,11 @@ try {
     & '.\.venv\Scripts\python.exe' scripts/local_setup.py
     if ($LASTEXITCODE -ne 0) { throw 'Local storage setup failed.' }
     $taskDataPath = if ($env:SVNT_DATA_DIR) { $env:SVNT_DATA_DIR } else { Join-Path $PSScriptRoot 'var' }
+    if (-not $env:SVNT_PENDING_MAIL_CLIENT_SECRET -and (Test-Path -LiteralPath (Join-Path $taskDataPath 'credentials\pending-mail-secret.dpapi.json'))) {
+        . (Join-Path $PSScriptRoot 'scripts\pending-mail-environment.ps1')
+        try { Set-SvntPendingMailEnvironment -DataPath $taskDataPath }
+        catch { Write-Warning 'Saved mail credential unavailable. Finance can still start; run setup-pending-mail.ps1 to repair mail.' }
+    }
     $taskIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     & icacls.exe $taskDataPath /inheritance:r /grant:r "${taskIdentity}:(OI)(CI)F" 'SYSTEM:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not protect runtime storage permissions.' }

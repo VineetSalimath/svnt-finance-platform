@@ -1,16 +1,16 @@
 import io
 import os
 import uuid
-from datetime import time, timedelta
+from datetime import date, datetime, time, timedelta
 from unittest.mock import Mock, patch
 import requests
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.core.management import call_command
+from django.core.management import call_command, CommandError
 from django.test import TestCase
 from django.utils import timezone
 from modules.pending_billing import mail, outlook
 from modules.pending_billing.models import Scope, ReminderPolicy, Notification, EmailDelivery
-from modules.pending_billing.notifications import enqueue
+from modules.pending_billing.notifications import enqueue, reason_for_kind
 import test_pending_billing as fixtures
 
 MAIL_ENV = {'SVNT_PENDING_MAIL_SENDER': 'finance@example.com',
@@ -35,7 +35,7 @@ class ReminderMailTests(TestCase):
             user.email = user.username+'@example.com'
             user.save(update_fields=['email'])
         self.policy = ReminderPolicy.objects.create(pk=1, enabled=True, email_enabled=True,
-                                                    weekdays_only=False, send_after=time(0, 0))
+                                                    summary_weekday=(self.today.weekday()+1) % 7, send_after=time(0, 0))
         self.scope.next_follow_up = self.today
         self.scope.save(update_fields=['next_follow_up'])
         self.transport = Mock()
@@ -44,7 +44,7 @@ class ReminderMailTests(TestCase):
     def queued(self):
         enqueue()
         mail.queue_digests()
-        return EmailDelivery.objects.get(kind='digest')
+        return EmailDelivery.objects.get(kind='reminder')
 
     def test_preview_is_read_only_and_marks_provisional_amounts(self):
         Scope.objects.filter(pk=self.scope.pk).update(supply_verified=False)
@@ -58,7 +58,7 @@ class ReminderMailTests(TestCase):
         self.assertEqual(before, (Notification.objects.count(), EmailDelivery.objects.count()))
         response = self.client.get('/pending-billing/settings/')
         self.assertContains(response, 'finance@example.com')
-        self.assertContains(response, 'Preview owner summaries')
+        self.assertContains(response, 'Preview owner emails')
         self.assertNotContains(response, 'synthetic-test-secret')
 
     def test_queue_groups_by_owner_and_deduplicates(self):
@@ -72,7 +72,7 @@ class ReminderMailTests(TestCase):
         self.assertNotIn('OTHER-OWNER', email.body)
         self.assertEqual(email.status, 'pending')
 
-    def test_closed_samples_and_weekends_are_excluded(self):
+    def test_closed_samples_excluded_but_weekend_due_dates_send(self):
         Scope.objects.filter(pk=self.scope.pk).update(is_sample=True)
         self.make_scope(project_no='CLOSED', status='closed', next_follow_up=self.today)
         self.assertEqual(enqueue(), 0)
@@ -80,13 +80,18 @@ class ReminderMailTests(TestCase):
         self.policy.weekdays_only = True
         self.policy.save()
         saturday = self.today+timedelta(days=(5-self.today.weekday()) % 7)
-        self.assertEqual(enqueue(saturday), 0)
-        self.assertEqual(mail.queue_digests(saturday), 0)
+        self.policy.summary_weekday = 4
+        self.policy.save()
+        Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=saturday)
+        self.assertEqual(enqueue(saturday), 1)
+        self.assertEqual(mail.queue_digests(saturday), 1)
 
-    def test_stale_followup_without_due_date_is_eligible(self):
+    def test_stale_followup_without_due_date_is_only_in_weekly_summary(self):
         Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=None, last_follow_up=self.today-timedelta(days=15))
-        self.assertEqual(enqueue(), 1)
-        self.assertIn('No recent follow-up', Notification.objects.get().reason)
+        self.assertEqual(enqueue(), 0)
+        summary_day = self.today+timedelta(days=1)
+        self.assertEqual(enqueue(summary_day), 1)
+        self.assertEqual(Notification.objects.get().kind, 'summary')
 
     def test_delivery_records_acceptance_without_claiming_inbox_delivery(self):
         email = self.queued()
@@ -191,8 +196,8 @@ class ReminderMailTests(TestCase):
         self.assertEqual(self.client.post(path, {**data, 'confirmed':'on'}).status_code, 403)
 
     def test_policy_form_time_is_audited_and_saved(self):
-        response = self.client.post('/pending-billing/settings/', {'action':'save', 'enabled':'on', 'weekdays_only':'on',
-            'send_after':'09:30', 'before_days':3, 'repeat_days':3, 'stale_days':7})
+        response = self.client.post('/pending-billing/settings/', {'action':'save', 'enabled':'on',
+            'send_after':'09:30', 'summary_weekday':4, 'overdue_interval_days':5})
         self.assertEqual(response.status_code, 302)
         self.policy.refresh_from_db()
         self.assertEqual(self.policy.send_after, time(9,30))
@@ -206,6 +211,113 @@ class ReminderMailTests(TestCase):
             call_command('pending_billing_reminders', stdout=io.StringIO())
             self.assertEqual(EmailDelivery.objects.count(), 1)
             self.assertEqual(EmailDelivery.objects.get().status, 'pending')
+
+
+    def test_calendar_due_dates_and_five_day_overdue_intervals(self):
+        due = date(2026, 11, 2)
+        self.scope.next_follow_up = due
+        self.scope.expected_billing_date = due+timedelta(days=3)
+        for offset in range(-2, 17):
+            day = due+timedelta(days=offset)
+            with self.subTest(offset=offset):
+                self.assertEqual(bool(reason_for_kind(self.scope, self.policy, day, 'reminder')), offset in (0, 3))
+                self.assertEqual(bool(reason_for_kind(self.scope, self.policy, day, 'overdue')), offset in (5, 10, 15))
+        # Day five is Saturday; the five-day interval is calendar days.
+        self.assertEqual((due+timedelta(days=5)).weekday(), 5)
+        self.scope.status = 'closed'
+        self.assertFalse(reason_for_kind(self.scope, self.policy, due+timedelta(days=10), 'overdue'))
+
+    def test_friday_summary_includes_all_open_records_and_separate_alerts(self):
+        friday = date(2026, 11, 6)
+        self.policy.summary_weekday = 4
+        self.policy.save()
+        Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=friday, expected_billing_date=friday-timedelta(days=5))
+        self.make_scope(project_no='NO-DATES', next_follow_up=None, expected_billing_date=None)
+        self.make_scope(project_no='OTHER-OWNER', owner=self.other)
+        self.make_scope(project_no='CLOSED', status='closed')
+        self.make_scope(project_no='SAMPLE', is_sample=True)
+        for day in (friday-timedelta(days=1), friday+timedelta(days=1)):
+            groups, _ = mail.preview(self.policy, day)
+            self.assertNotIn('summary', [g['kind'] for g in groups])
+        self.assertEqual(enqueue(friday), 5)
+        self.assertEqual(enqueue(friday), 0)
+        self.assertEqual(mail.queue_digests(friday), 4)
+        self.assertEqual(mail.queue_digests(friday), 0)
+        self.assertEqual(set(EmailDelivery.objects.filter(recipient=self.assigned).values_list('kind', flat=True)),
+                         {'summary', 'reminder', 'overdue'})
+        summary = EmailDelivery.objects.get(recipient=self.assigned, kind='summary')
+        self.assertIn('NO-DATES', summary.body)
+        self.assertNotIn('OTHER-OWNER', summary.body)
+        with patch('modules.pending_billing.mail.timezone.localdate', return_value=friday), \
+             patch('modules.pending_billing.mail.timezone.localtime', return_value=timezone.make_aware(datetime(2026, 11, 6, 10))):
+            self.assertEqual(mail.deliver_pending(self.transport), 4)
+            self.assertEqual(mail.deliver_pending(self.transport), 0)
+        self.assertEqual(self.transport.send.call_count, 4)
+        # The weekly email does not reset the original overdue cadence.
+        self.assertEqual(enqueue(friday+timedelta(days=5)), 1)
+        self.assertEqual(Notification.objects.filter(scheduled_date=friday+timedelta(days=5)).get().kind, 'overdue')
+
+    def test_changed_dates_still_on_interval_invalidate_queued_overdue(self):
+        Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=self.today-timedelta(days=5))
+        enqueue()
+        mail.queue_digests()
+        Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=self.today-timedelta(days=10))
+        mail.deliver_pending(self.transport)
+        self.assertEqual(EmailDelivery.objects.get().status, 'suppressed')
+        self.transport.send.assert_not_called()
+
+    def test_closed_record_suppresses_queued_email(self):
+        email = self.queued()
+        Scope.objects.filter(pk=self.scope.pk).update(status='closed')
+        mail.deliver_pending(self.transport)
+        email.refresh_from_db()
+        self.assertEqual(email.status, 'suppressed')
+        self.transport.send.assert_not_called()
+
+    def test_submission_refreshes_financial_values(self):
+        email = self.queued()
+        Scope.objects.filter(pk=self.scope.pk).update(supply_po=2000)
+        mail.deliver_pending(self.transport)
+        email.refresh_from_db()
+        self.assertIn('1,800.00', email.body)
+        self.assertIn('1,800.00', self.transport.send.call_args.args[3])
+
+    def test_local_schedule_configuration_does_not_queue_or_send(self):
+        with patch('modules.pending_billing.outlook.OutlookTransport.send', side_effect=AssertionError('No sends')):
+            call_command('configure_pending_billing_schedule', stdout=io.StringIO())
+        self.policy.refresh_from_db()
+        self.assertEqual((self.policy.enabled, self.policy.email_enabled, self.policy.summary_weekday,
+                          self.policy.overdue_interval_days, self.policy.send_after), (True, True, 4, 5, time(9, 30)))
+        self.assertEqual(Notification.objects.count(), 0)
+        self.assertEqual(EmailDelivery.objects.count(), 0)
+
+    def test_preview_date_is_read_only_and_delivery_cannot_use_future_date(self):
+        self.policy.summary_weekday = 4
+        self.policy.save()
+        response = self.client.get('/pending-billing/settings/?preview_date=2026-11-06')
+        self.assertContains(response, 'Weekly summary')
+        self.assertEqual(Notification.objects.count(), 0)
+        self.assertEqual(EmailDelivery.objects.count(), 0)
+        response = self.client.get('/pending-billing/settings/?preview_date=bad')
+        self.assertContains(response, 'Enter a valid preview date')
+        with self.assertRaises(CommandError):
+            call_command('pending_billing_reminders', deliver=True, date=date(2026, 11, 6))
+        with self.assertRaises(CommandError):
+            call_command('pending_billing_reminders', date=date(2026, 11, 6))
+
+    def test_migration_suppresses_only_unsubmitted_legacy_emails(self):
+        import importlib
+        from django.apps import apps
+        from django.db import connection
+        for kind, status in [('digest', 'pending'), ('digest', 'accepted'), ('test', 'pending')]:
+            EmailDelivery.objects.create(kind=kind, status=status, recipient=self.assigned,
+                recipient_address=self.assigned.email, sender='finance@example.com',
+                scheduled_date=self.today, dedupe_key=f'{kind}:{status}', subject='Old', body='Old')
+        migration = importlib.import_module('modules.pending_billing.migrations.0006_separate_email_schedules')
+        migration.suppress_legacy_pending(apps, Mock(connection=connection))
+        self.assertEqual(EmailDelivery.objects.get(dedupe_key='digest:pending').status, 'suppressed')
+        self.assertEqual(EmailDelivery.objects.get(dedupe_key='digest:accepted').status, 'accepted')
+        self.assertEqual(EmailDelivery.objects.get(dedupe_key='test:pending').status, 'pending')
 
 
 class OutlookTransportTests(TestCase):

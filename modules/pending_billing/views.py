@@ -264,9 +264,15 @@ def settings_view(request):
             services.audit(None, request.user, 'reminder_policy_changed', {**form.cleaned_data, 'send_after': str(form.cleaned_data['send_after'])})
         messages.success(request, 'Reminder rules saved. Outlook delivery also requires an authorized mail connection and a running server schedule.')
         return redirect('pending_billing:settings')
-    groups, missing_owner = mail.preview(policy)
+    preview_date = timezone.localdate()
+    if request.GET.get('preview_date'):
+        try: preview_date = date.fromisoformat(request.GET['preview_date'])
+        except ValueError: messages.error(request, 'Enter a valid preview date (YYYY-MM-DD).')
+    next_summary_date = timezone.localdate() + timedelta(days=(policy.summary_weekday-timezone.localdate().weekday()) % 7)
+    groups, missing_owner = mail.preview(policy, preview_date)
     return render(request, 'pending_billing/reminder_settings.html', context(request, form=form, test_form=test_form,
         connection=outlook.configuration(), previews=groups, missing_owner=missing_owner,
+        preview_date=preview_date, next_summary_date=next_summary_date,
         deliveries=EmailDelivery.objects.select_related('recipient')[:30], test_subject=mail.TEST_SUBJECT, test_body=mail.TEST_BODY))
 
 

@@ -1,5 +1,4 @@
-"""Internal reminder eligibility; queueing never invokes external delivery."""
-from datetime import timedelta
+"""Separate weekly summaries, due-date reminders and overdue follow-ups."""
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -7,40 +6,61 @@ from .access import visible_scopes
 from .models import Scope, ReminderPolicy, Notification
 from .services import audit
 
+KINDS = ('summary', 'reminder', 'overdue')
+LABELS = {'summary': 'Weekly summary', 'reminder': 'Due-date reminder', 'overdue': 'Overdue follow-up'}
+DATE_FIELDS = (('expected_billing_date', 'Expected billing'), ('next_follow_up', 'Follow-up'))
+
+
+def dates_snapshot(scope):
+    return {field: str(getattr(scope, field) or '') for field, _ in DATE_FIELDS}
+
+
+def reason_for_kind(scope, policy, today, kind):
+    if scope.status == 'closed' or scope.is_sample: return ''
+    dates = [(getattr(scope, field), label) for field, label in DATE_FIELDS if getattr(scope, field)]
+    if kind == 'summary':
+        return 'Weekly billing summary' if today.weekday() == policy.summary_weekday else ''
+    if kind == 'reminder':
+        return '; '.join(label+' due today' for value, label in dates if value == today)
+    if kind == 'overdue':
+        overdue = [(value, label) for value, label in dates if value < today]
+        if not overdue: return ''
+        days = (today-min(value for value, _ in overdue)).days
+        if days % policy.overdue_interval_days: return ''
+        return '; '.join(f'{label} overdue by {(today-value).days} days (due {value})' for value, label in overdue)
+    return ''
+
 
 def reason_due(scope, policy, today):
-    if scope.status == 'closed' or scope.is_sample: return ''
-    reasons = []
-    for label, value in [('Expected billing', scope.expected_billing_date), ('Follow-up', scope.next_follow_up)]:
-        if value and value <= today+timedelta(days=policy.before_days):
-            reasons.append(label + (' overdue' if value < today else ' approaching / due'))
-    last = scope.last_follow_up or timezone.localtime(scope.created_at).date()
-    if (today-last).days >= policy.stale_days:
-        reasons.append('No recent follow-up recorded')
-    return '; '.join(reasons)
+    return '; '.join(reason_for_kind(scope, policy, today, kind) for kind in KINDS
+                     if reason_for_kind(scope, policy, today, kind))
 
 
-def eligible(scope, policy, today):
-    return bool(scope.owner and visible_scopes(scope.owner).filter(pk=scope.pk).exists() and reason_due(scope, policy, today))
+def eligible(scope, policy, today, kind=None):
+    return bool(scope.owner and visible_scopes(scope.owner).filter(pk=scope.pk).exists() and
+                (reason_for_kind(scope, policy, today, kind) if kind else reason_due(scope, policy, today)))
 
 
 def enqueue(today=None):
     today = today or timezone.localdate()
     policy = ReminderPolicy.objects.filter(pk=1, enabled=True).first()
-    if not policy or (policy.weekdays_only and today.weekday() >= 5): return 0
+    if not policy: return 0
     count = 0
     for scope in Scope.objects.filter(is_sample=False).exclude(status='closed').select_related('owner'):
         if not eligible(scope, policy, today): continue
         with transaction.atomic():
-            # Claim scope first: serializes scheduled runs on SQLite and PostgreSQL.
             Scope.objects.filter(pk=scope.pk).update(version=F('version'))
             current = Scope.objects.select_related('owner').get(pk=scope.pk)
             if current.owner_id != scope.owner_id or not eligible(current, policy, today): continue
-            if Notification.objects.filter(scope=scope, recipient=scope.owner,
-                    scheduled_date__gt=today-timedelta(days=policy.repeat_days)).exists(): continue
-            notice, created = Notification.objects.get_or_create(scope=scope, recipient=scope.owner, scheduled_date=today,
-                defaults={'reason': reason_due(current, policy, today), 'result': 'Available in My reminders.'})
-            if created:
-                count += 1
-                audit(scope, None, 'internal_reminder_queued', {'notification': notice.pk, 'recipient': scope.owner_id, 'result': notice.result})
+            for kind in KINDS:
+                reason = reason_for_kind(current, policy, today, kind)
+                if not reason: continue
+                notice, created = Notification.objects.get_or_create(scope=current, recipient=current.owner,
+                    scheduled_date=today, kind=kind, defaults={'reason': reason,
+                        'trigger_dates': dates_snapshot(current) if kind != 'summary' else {},
+                        'result': 'Available in My reminders.'})
+                if created:
+                    count += 1
+                    audit(current, None, 'internal_reminder_queued', {'notification': notice.pk,
+                        'kind': kind, 'recipient': current.owner_id, 'result': notice.result})
     return count

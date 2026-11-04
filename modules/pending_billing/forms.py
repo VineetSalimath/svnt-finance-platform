@@ -118,17 +118,17 @@ class ReasonForm(forms.Form):
 class PolicyForm(forms.ModelForm):
     class Meta:
         model = ReminderPolicy
-        fields = ['enabled', 'email_enabled', 'weekdays_only', 'send_after', 'before_days', 'repeat_days', 'stale_days']
+        fields = ['enabled', 'email_enabled', 'send_after', 'summary_weekday', 'overdue_interval_days']
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['enabled'].label = 'Enable internal reminders'
-        self.fields['email_enabled'].label = 'Enable Outlook email summaries'
-        self.fields['send_after'].label = 'Send summaries after (Asia/Kolkata)'
+        self.fields['email_enabled'].label = 'Enable Outlook emails'
+        self.fields['send_after'].label = 'Send emails after (Asia/Kolkata)'
         self.fields['send_after'].widget = forms.TimeInput(format='%H:%M', attrs={'type': 'time'})
-        self.fields['before_days'].help_text = 'Include upcoming billing and follow-up dates within this many days.'
-        self.fields['repeat_days'].help_text = 'Minimum days between reminders for the same record and owner.'
-        self.fields['stale_days'].help_text = 'Remind the owner when no follow-up has been recorded for this many days.'
+        self.fields['summary_weekday'].label = 'Weekly summary day'
+        self.fields['overdue_interval_days'].label = 'Overdue follow-up interval (calendar days)'
+        self.fields['overdue_interval_days'].help_text = 'First follow-up this many days after the earliest overdue date; repeats at the same interval until dates are updated or the record is closed.'
 
 
 class TestEmailForm(forms.Form):

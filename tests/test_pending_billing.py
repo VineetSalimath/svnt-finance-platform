@@ -243,15 +243,15 @@ class PendingBillingTests(TestCase):
         with self.assertRaises(ValidationError):parse_workbook(data.getvalue())
 
     def test_reminders_disabled_deduplicated_and_access_rechecked(self):
-        Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=self.today-timedelta(days=2))
+        Scope.objects.filter(pk=self.scope.pk).update(next_follow_up=self.today-timedelta(days=5))
         self.assertEqual(enqueue(),0)
-        ReminderPolicy.objects.create(pk=1,enabled=True,repeat_days=7)
+        ReminderPolicy.objects.create(pk=1,enabled=True,summary_weekday=(self.today.weekday()+2)%7)
         with patch('django.core.mail.EmailMessage.send',side_effect=AssertionError('must not send')):
             self.assertEqual(enqueue(),1);self.assertEqual(enqueue(),0)
             self.assertEqual(enqueue(self.today+timedelta(days=1)),0)
-            self.assertEqual(enqueue(self.today+timedelta(days=7)),1)
+            self.assertEqual(enqueue(self.today+timedelta(days=5)),1)
         call_command('set_pending_billing_role',user=self.assigned.username,role='none',stdout=io.StringIO())
-        self.assertEqual(enqueue(self.today+timedelta(days=14)),0)
+        self.assertEqual(enqueue(self.today+timedelta(days=10)),0)
         self.assertEqual(Notification.objects.count(),2)
 
     def test_dashboard_totals_period_traceability_and_filters(self):

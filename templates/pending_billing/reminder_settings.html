@@ -12,20 +12,22 @@
   {% if not connection.base_url %}<p>A staff-accessible HTTPS platform address has not been configured. Emails will omit record links until it is available.</p>{% endif %}
 </section>
 <section class="card"><h2>Reminder rules</h2>
-  <p>One email summary per owner per day. The repeat interval applies separately to each billing record. Closed and sample records are excluded.</p>
+  <p>Three separate emails: a weekly summary of all open records (Friday by default), reminders on the billing or follow-up due date, and overdue follow-ups every 5 calendar days by default. Overdue intervals start from the earliest overdue date on each record. Closed and sample records are excluded.</p>
+  <p>Each owner receives at most one email of each type per day. A weekly summary does not replace reminders or overdue follow-ups. Due-date and overdue emails can also fall on weekends. Dates and sending time use Asia/Kolkata.</p>
   <form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">{{ form.as_p }}<button class="primary">Save reminder rules</button></form>
-  <p>Saving rules does not install or start a schedule. The Finance server must be running when reminders are due.</p>
+  <p>Saving rules does not install or start a schedule. The reminder job must run at or after this time each day. With the local Windows schedule, the computer must be on and the configured Windows user signed in; the browser need not be open.</p>
 </section>
-<section class="card"><h2>Preview owner summaries</h2>
+<section class="card"><h2>Preview owner emails</h2>
+  <form method="get"><label>Preview date <input type="date" name="preview_date" value="{{ preview_date|date:'Y-m-d' }}"></label><button>Preview</button> <a href="?preview_date={{ next_summary_date|date:'Y-m-d' }}">Preview next weekly summary</a></form>
   <p>This preview does not queue or send email. It shows records eligible under the saved rules, even while reminders are disabled.</p>
   {% if missing_owner %}<p><strong>{{ missing_owner }} open records have no internal owner.</strong> Assign owners before reminders can reach the right people.</p>{% endif %}
-  {% for preview in previews %}<details><summary>{{ preview.recipient }} · {{ preview.scopes|length }} records · {{ preview.address|default:'Email missing' }}{% if preview.blocked %} · Email needs attention{% endif %}</summary>
+  {% for preview in previews %}<details><summary>{{ preview.kind_label }} · {{ preview.recipient }} · {{ preview.scopes|length }} records · {{ preview.address|default:'Email missing' }}{% if preview.blocked %} · Email needs attention{% endif %}</summary>
     {% if preview.blocked %}<p>The owner needs a valid company email address on their platform account.</p>{% endif %}
     <p><strong>{{ preview.subject }}</strong></p><pre>{{ preview.body }}</pre></details>
-  {% empty %}<p>No owner summaries are currently due. Records need an assigned owner with module access and a due billing/follow-up date or stale follow-up.</p>{% endfor %}
+  {% empty %}<p>No emails are due on this preview date. Assign an owner with module access, set billing/follow-up dates for alerts, or preview the weekly summary day.</p>{% endfor %}
 </section>
 <section class="card"><h2>Send a test email</h2>
-  <p>Test mode sends only a test requested here; it cannot send scheduled summaries.</p>
+  <p>Test mode sends only a test requested here; it cannot send scheduled emails.</p>
   <details><summary>Preview the test message</summary><p><strong>{{ test_subject }}</strong></p><pre>{{ test_body }}</pre></details>
   <form method="post">{% csrf_token %}<input type="hidden" name="action" value="test">{{ test_form.as_p }}<button {% if not connection.ready %}disabled{% endif %}>Send this test email</button></form>
 </section>

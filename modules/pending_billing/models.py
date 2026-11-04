@@ -2,7 +2,7 @@ import uuid
 from datetime import time, timedelta
 from decimal import Decimal
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -251,6 +251,9 @@ class ReminderPolicy(models.Model):
     email_enabled = models.BooleanField(default=False)
     weekdays_only = models.BooleanField(default=True)
     send_after = models.TimeField(default=time(9, 30))
+    summary_weekday = models.PositiveSmallIntegerField(default=4, choices=list(enumerate([
+        'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])))
+    overdue_interval_days = models.PositiveIntegerField(default=5, validators=[MinValueValidator(1), MaxValueValidator(90)])
     before_days = models.PositiveIntegerField(default=7)
     repeat_days = models.PositiveIntegerField(default=7, validators=[MinValueValidator(1)])
     stale_days = models.PositiveIntegerField(default=14, validators=[MinValueValidator(1)])
@@ -260,19 +263,23 @@ class Notification(models.Model):
     scope = models.ForeignKey(Scope, on_delete=models.PROTECT, related_name='notifications')
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     scheduled_date = models.DateField()
+    kind = models.CharField(max_length=16, default='legacy', choices=[('legacy', 'Earlier reminder'),
+        ('summary', 'Weekly summary'), ('reminder', 'Due-date reminder'), ('overdue', 'Overdue follow-up')])
+    trigger_dates = models.JSONField(default=dict)
     reason = models.TextField()
     status = models.CharField(max_length=20, default='available')
     attempted_at = models.DateTimeField(default=timezone.now)
     result = models.CharField(max_length=240, default='Available internally. External delivery is not configured.')
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=['scope', 'recipient', 'scheduled_date'], name='pending_notice_daily_unique')]
+        constraints = [models.UniqueConstraint(fields=['scope', 'recipient', 'scheduled_date', 'kind'], name='pending_notice_kind_daily_unique')]
 
 
 class EmailDelivery(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     dedupe_key = models.CharField(max_length=180, unique=True)
-    kind = models.CharField(max_length=16, choices=[('digest', 'Owner summary'), ('test', 'Test email')])
+    kind = models.CharField(max_length=16, choices=[('digest', 'Earlier summary'), ('summary', 'Weekly summary'),
+        ('reminder', 'Due-date reminder'), ('overdue', 'Overdue follow-up'), ('test', 'Test email')])
     recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
     sender = models.EmailField()

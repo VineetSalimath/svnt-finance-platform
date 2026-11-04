@@ -1,12 +1,12 @@
-"""One Outlook summary per owner/day, explicit delivery, and auditable outcomes."""
+"""Independent summary, due-date and overdue email schedules with audited delivery."""
 from collections import defaultdict
-from datetime import timedelta
+from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from .access import allowed, require, visible_scopes
 from .models import EmailDelivery, Notification, ReminderPolicy, Scope
-from .notifications import eligible, reason_due
+from .notifications import KINDS, LABELS, dates_snapshot, eligible, reason_for_kind
 from .outlook import OutlookTransport, configuration, internal_address
 from .services import audit
 
@@ -16,55 +16,64 @@ TEST_BODY = ('This is a test of SVNT Finance internal email reminders.\n\n'
              'Please confirm receipt with your Finance administrator.\n\nSVNT Finance')
 
 
-def content(recipient, scopes, policy, today, config):
-    lines = [f'Hello {recipient.get_full_name() or recipient.get_username()},', '',
-             'Please review these pending supply billing records and update the next action in SVNT Finance.', '']
+def content(recipient, scopes, policy, today, config, kind):
+    lines = [f'Hello {recipient.get_full_name() or recipient.get_username()},', '', LABELS[kind].upper(), '']
+    if kind == 'summary':
+        components = [scope.components[0] for scope in scopes]
+        verified = sum((c['balance'] for c in components if c['balance'] is not None and c['verified']), Decimal('0'))
+        provisional = sum((c['balance'] for c in components if c['balance'] is not None and not c['verified']), Decimal('0'))
+        unknown = sum(c['balance'] is None for c in components)
+        lines.extend([f'Open billing records: {len(scopes)}', f'Verified pending supply: INR {verified:,.2f} basic',
+                      f'Provisional / unverified pending supply: INR {provisional:,.2f} basic',
+                      f'Records with unknown supply balance: {unknown}',
+                      'This is your weekly overview. Due-date reminders and overdue follow-ups are separate emails.', ''])
+    else:
+        lines.extend(['Please review the following records and update the next action in SVNT Finance.', ''])
     for scope in scopes:
         component = scope.components[0]
         balance = component['balance']
         amount = ('Unknown — opening values need review' if balance is None else
                   f'{"Verified" if component["verified"] else "Provisional / unverified"}: INR {balance:,.2f} basic')
         lines.extend([f'Project: {scope.project_no or scope.pk}', f'Customer: {scope.customer or "Missing"}',
-                      f'Customer PO: {scope.customer_po_number or "Missing"}', f'Pending supply: {amount}',
-                      f'Action: {reason_due(scope, policy, today)}',
-                      f'Billing date: {scope.expected_billing_date or "Not set"}; next follow-up: {scope.next_follow_up or "Not set"}'])
+                      f'Customer PO: {scope.customer_po_number or "Missing"}', f'Pending supply: {amount}'])
+        if kind != 'summary': lines.append(f'Action: {reason_for_kind(scope, policy, today, kind)}')
+        lines.append(f'Billing date: {scope.expected_billing_date or "Not set"}; next follow-up: {scope.next_follow_up or "Not set"}')
         if config['base_url']: lines.append(f'Open record: {config["base_url"]}/pending-billing/scopes/{scope.pk}/')
         lines.append('')
-    lines.extend(['Internal staff reminder — supply billing only.', 'SVNT Finance'])
-    return f'SVNT Finance — {len(scopes)} pending billing follow-ups — {today}', '\n'.join(lines)
+    lines.extend(['Internal staff email — supply billing only.', 'SVNT Finance'])
+    return f'SVNT Finance — {LABELS[kind]} — {len(scopes)} records — {today}', '\n'.join(lines)
 
 
 def preview(policy, today=None):
-    """Read-only preview including rows blocked by missing staff contact data."""
+    """Read-only previews grouped by recipient AND purpose, never merged."""
     today = today or timezone.localdate()
     config, groups = configuration(), {}
-    latest = {}
-    for owner_id, scope_id, scheduled in Notification.objects.filter(
-            scheduled_date__gt=today-timedelta(days=policy.repeat_days)).values_list('recipient_id', 'scope_id', 'scheduled_date'):
-        latest[(owner_id, scope_id)] = max(scheduled, latest.get((owner_id, scope_id), scheduled))
     scopes = Scope.objects.filter(is_sample=False).exclude(status='closed').select_related('owner').prefetch_related('allocations', 'adjustments')
     missing_owner = 0
     for scope in scopes:
         if not scope.owner_id:
             missing_owner += 1
             continue
-        if not eligible(scope, policy, today): continue
-        previous = latest.get((scope.owner_id, scope.pk))
-        if previous and previous != today: continue
-        group = groups.setdefault(scope.owner_id, {'recipient': scope.owner, 'scopes': []})
-        group['scopes'].append(scope)
+        if not allowed(scope.owner) or not visible_scopes(scope.owner).filter(pk=scope.pk).exists(): continue
+        for kind in KINDS:
+            if not reason_for_kind(scope, policy, today, kind): continue
+            group = groups.setdefault((scope.owner_id, kind), {'recipient': scope.owner, 'kind': kind,
+                                                              'kind_label': LABELS[kind], 'scopes': []})
+            group['scopes'].append(scope)
     for group in groups.values():
-        group['subject'], group['body'] = content(group['recipient'], group['scopes'], policy, today, config)
+        group['subject'], group['body'] = content(group['recipient'], group['scopes'], policy, today, config, group['kind'])
         group['address'] = group['recipient'].email
         group['blocked'] = not internal_address(group['address'], config)
     return list(groups.values()), missing_owner
 
 
-def current_scopes(notices, recipient, policy, today):
+def current_scopes(notices, recipient, policy, today, kind):
     scopes = []
     for notice in notices:
         scope = notice.scope
-        if notice.scheduled_date == today and scope.owner_id == recipient.pk and eligible(scope, policy, today):
+        dates_unchanged = kind == 'summary' or notice.trigger_dates == dates_snapshot(scope)
+        if (notice.kind == kind and notice.scheduled_date == today and scope.owner_id == recipient.pk and
+                dates_unchanged and eligible(scope, policy, today, kind)):
             scopes.append(scope)
     return scopes
 
@@ -73,23 +82,24 @@ def queue_digests(today=None):
     today = today or timezone.localdate()
     policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
     config = configuration()
-    if not policy or not config['sender'] or (policy.weekdays_only and today.weekday() >= 5): return 0
+    if not policy or not config['sender']: return 0
     groups = defaultdict(list)
-    for notice in Notification.objects.filter(scheduled_date=today).select_related('recipient', 'scope__owner').prefetch_related('scope__allocations', 'scope__adjustments'):
-        groups[notice.recipient_id].append(notice)
+    for notice in Notification.objects.filter(scheduled_date=today, kind__in=KINDS).select_related('recipient', 'scope__owner').prefetch_related('scope__allocations', 'scope__adjustments'):
+        groups[(notice.recipient_id, notice.kind)].append(notice)
     count = 0
-    for recipient_id, notices in groups.items():
+    for (recipient_id, kind), notices in groups.items():
         recipient = notices[0].recipient
-        scopes = current_scopes(notices, recipient, policy, today)
+        scopes = current_scopes(notices, recipient, policy, today, kind)
         if not scopes or not internal_address(recipient.email, config): continue
-        subject, body = content(recipient, scopes, policy, today, config)
+        subject, body = content(recipient, scopes, policy, today, config, kind)
         with transaction.atomic():
-            email, created = EmailDelivery.objects.get_or_create(dedupe_key=f'digest:{recipient_id}:{today}', defaults={
-                'kind': 'digest', 'recipient': recipient, 'recipient_address': recipient.email, 'sender': config['sender'],
+            email, created = EmailDelivery.objects.get_or_create(dedupe_key=f'{kind}:{recipient_id}:{today}', defaults={
+                'kind': kind, 'recipient': recipient, 'recipient_address': recipient.email, 'sender': config['sender'],
                 'scheduled_date': today, 'subject': subject, 'body': body})
             if created:
                 email.notices.set([notice for notice in notices if notice.scope_id in {scope.pk for scope in scopes}])
-                audit(None, None, 'email_summary_queued', {'email': str(email.pk), 'recipient': recipient_id, 'records': len(scopes)})
+                audit(None, None, 'email_queued', {'email': str(email.pk), 'kind': kind,
+                    'recipient': recipient_id, 'records': len(scopes)})
                 count += 1
     return count
 
@@ -105,18 +115,18 @@ def deliver_one(email_id, transport=None):
     recipient = email.recipient
     permitted = (allowed(recipient) and recipient.email == email.recipient_address and
                  internal_address(recipient.email, config) and email.sender == config['sender'])
-    if email.kind == 'digest':
+    if email.kind != 'test':
         policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
         if not policy:
             permitted = False
         else:
             now = timezone.localtime()
-            permitted = permitted and email.scheduled_date == today and not (policy.weekdays_only and today.weekday() >= 5) and now.time() >= policy.send_after
+            permitted = permitted and email.scheduled_date == today and email.kind in KINDS and now.time() >= policy.send_after
             notices = email.notices.select_related('scope__owner').prefetch_related('scope__allocations', 'scope__adjustments')
-            scopes = current_scopes(notices, recipient, policy, today)
+            scopes = current_scopes(notices, recipient, policy, today, email.kind)
             permitted = permitted and bool(scopes)
             if permitted:
-                email.subject, email.body = content(recipient, scopes, policy, today, config)
+                email.subject, email.body = content(recipient, scopes, policy, today, config, email.kind)
     if permitted:
         # Persist exactly what is submitted; changes after this point are never retried automatically.
         EmailDelivery.objects.filter(pk=email.pk).update(subject=email.subject, body=email.body)
@@ -137,9 +147,8 @@ def deliver_pending(transport=None):
     policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
     now = timezone.localtime()
     config = configuration()
-    if (not policy or not config['ready'] or config['mode'] != 'live' or now.time() < policy.send_after or
-            (policy.weekdays_only and now.weekday() >= 5)): return 0
-    return sum(deliver_one(pk, transport) for pk in list(EmailDelivery.objects.filter(kind='digest', status='pending').values_list('pk', flat=True)[:200]))
+    if not policy or not config['ready'] or config['mode'] != 'live' or now.time() < policy.send_after: return 0
+    return sum(deliver_one(pk, transport) for pk in list(EmailDelivery.objects.filter(kind__in=KINDS, status='pending').values_list('pk', flat=True)[:200]))
 
 
 def send_test(recipient, request_key, actor, transport=None):
