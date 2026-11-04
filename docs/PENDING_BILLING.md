@@ -160,6 +160,24 @@ No new third-party dependency is required. Migrations create only Pending Billin
 
 ## Initial implementation stages and verification (before the supply-only clarification)
 
+### Follow-up usability correction — 4 November 2026
+
+Imported Remarks count as follow-up context when no later logged outcome exists. The original remarks, dates, import issues and audit history are preserved; this display fallback does not invent a discussion or copy old notes into a new event. Missing dates and missing notes are identified separately, and placeholder text does not count as a note. PM remarks are optional.
+
+A separate next-follow-up date is optional when an expected billing date exists: the scheduler already uses that billing date for due/overdue checks. The dashboard labels that behavior without populating a date field. The missing-date queue now identifies active scopes with neither date. Generic import setup notes and resolved missing-field notes no longer appear as current problems. Known provisional balances retain their verification badge and a separate Finance review explanation; invoice linking and closure still require financial verification. No balance is automatically certified by this change.
+
+### Proposed reply capture — not implemented or enabled
+
+Use project-specific reminder threads for due/overdue actions, separate from the Friday summary. Store the outbound scope UUID, recipients, Internet message ID and conversation ID. Match incoming replies against the saved thread, confirmed sender and unique scope; a subject/project reference alone is not sufficient. A summary reply covering multiple records needs explicit project references or human review, never an update to every listed project.
+
+For a matched human reply, append its text, sender, source link and received timestamp to the follow-up history, and advance last-follow-up only when the event is newer. Display the date in Asia/Kolkata and identify it as an email response, not a claimed meeting date. Persist the mailbox/message identity for idempotence, exclude bounces and automatic replies, preserve an audit/review path, and escape/sanitize displayed mail. Uncertain sender/scope matches go to a review inbox without changing the scope. Email content is data, never an instruction to execute platform actions.
+
+Do not infer invoice values, closure, assignment or a new promised date from arbitrary reply text. An optional explicit date can be offered as a suggested update for review. Keep the original billing due date: a reply does not make an overdue project current. Track acknowledgement separately from financial completion; avoid repeated no-response chasers after a reply without hiding overdue billing.
+
+For the current local install, recommend periodic read-only Graph delta synchronization while the computer is on, with persisted cursors and catch-up after downtime. Monitor configured folders explicitly, because delta tracking is per-folder. A hosted deployment could use renewable webhooks plus delta recovery. This needs mailbox-scoped read permission for billing@svntech.com; Rehman's Mail.ReadWrite grant does not cover billing. Do not change permissions, enable sync, create schedules or resume mail as part of this proposal. Complete assignment-aware outgoing delivery first so reply correlation has a reliable origin.
+
+References: https://learn.microsoft.com/en-us/graph/delta-query-messages and https://learn.microsoft.com/en-us/graph/api/resources/message?view=graph-rest-1.0
+
 1. Inspected the two local source copies, module boundaries, Receivables model/services, reconciliation entry points, database/auth/job infrastructure and the attached workbook. Reported the plan before coding; no blocking implementation question remained.
 2. Added the isolated app, UUID scopes, component values, invoice allocations, adjustment/follow-up/audit/import/reminder models, migrations and explicit roles. Django system checks pass, and fresh migrations succeeded in an isolated synthetic database.
 3. Added search/list/detail, manual creation/editing, assignment, closure, follow-up logging, history and optimistic edit conflicts. Incomplete records remain possible with visible issues.

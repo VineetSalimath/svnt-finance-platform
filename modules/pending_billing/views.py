@@ -60,7 +60,7 @@ def dashboard(request):
         'missing_po': ('Missing customer PO', lambda r: not r.customer_po_number),
         'missing_owner': ('Missing owner', lambda r: not r.owner_id),
         'missing_status': ('Missing status', lambda r: not r.status and not r.source_status),
-        'missing_followup': ('Missing next follow-up', lambda r: not r.next_follow_up),
+        'missing_followup': ('No reminder date', lambda r: r.status != 'closed' and not (r.next_follow_up or r.expected_billing_date)),
         'closure_review': ('Closure needs review', lambda r: r.closure_needs_review),
         'duplicates': ('Possible duplicate rows', lambda r: r.duplicate_review),
         'balance_review': ('Balance discrepancies', lambda r: r.balance_review),
@@ -125,7 +125,7 @@ def dashboard(request):
 @module_required('pending_billing')
 @require_http_methods(['GET'])
 def detail(request, pk):
-    scope = get_object_or_404(visible_scopes(request.user), pk=pk)
+    scope = prepare(get_object_or_404(visible_scopes(request.user), pk=pk))
     from .assignments import recipient_preview
     allocations = list(scope.allocations.select_related('invoice__receivable'))
     for allocation in allocations:

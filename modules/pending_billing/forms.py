@@ -47,6 +47,8 @@ class ScopeForm(forms.ModelForm):
             self.fields[f'opening_{key}_billed'].help_text = 'Basic value already invoiced at the opening date. Enter 0 only if verified as no prior billing.'
             self.fields[key+'_verified'].label = f'I verified {key} PO, opening invoices and snapshot date'
         self.fields['opening_as_of'].help_text = 'Historical invoice links dated on/before this date must replace opening billed value.'
+        self.fields['next_follow_up'].help_text = 'Optional when an expected billing date is set. Use this for a separate follow-up reminder.'
+        self.fields['last_outcome'].help_text = 'Existing workbook remarks are used when this is blank; no need to enter the same note again.'
         if self.instance.created_at:
             self.fields['version'].initial = self.instance.version
         style(self)

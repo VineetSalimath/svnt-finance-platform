@@ -382,6 +382,58 @@ class PendingBillingTests(TestCase):
         self.assertEqual(quality['missing_owner'],1)
         self.assertEqual(quality['missing_followup'],1)
 
+    def test_complete_workbook_followup_does_not_require_duplicate_entry(self):
+        from modules.pending_billing.models import ImportRow
+        from modules.pending_billing.presentation import prepare
+        batch = ImportBatch.objects.create(filename='complete.xlsx',sha256='c'*64,actor=self.admin)
+        original_issues = ['Assign internal owner and next follow-up', 'Verify opening basic values and as-of date']
+        row = ImportRow.objects.create(batch=batch,sheet='Supply Project List',row_number=17,
+            scope=self.scope,issues=original_issues)
+        Scope.objects.filter(pk=self.scope.pk).update(supply_verified=False,opening_as_of=None,
+            last_follow_up=self.today,remarks='Follow up with purchase about power cable',last_outcome='',
+            next_follow_up=None,expected_billing_date=self.today+timedelta(days=8))
+        self.scope.refresh_from_db(); scope=prepare(self.scope)
+        self.assertEqual(scope.visible_issues,[])
+        self.assertEqual(scope.finance_notes,['Supply balance needs verification'])
+        self.assertFalse(scope.supply_verified)
+        self.assertIsNone(scope.next_follow_up)
+        row.refresh_from_db();self.assertEqual(row.issues,original_issues)
+        response,ctx=self.dashboard_context()
+        self.assertEqual(next(c['count'] for c in ctx['quality_cards'] if c['key']=='missing_followup'),0)
+        self.assertContains(response,'Uses expected billing date')
+        self.assertContains(response,'Follow up with purchase about power cable')
+        self.assertNotContains(response,'Assign internal owner and next follow-up')
+        self.assertNotContains(response,'0 review notes')
+        detail=self.client.get(f'/pending-billing/scopes/{scope.pk}/')
+        self.assertNotContains(detail,'Needs attention')
+        self.assertContains(detail,'Finance review')
+        self.assertContains(detail,'From workbook remarks')
+
+    def test_followup_notes_prefer_logged_outcome_and_require_actual_date(self):
+        self.scope.last_follow_up=None
+        self.scope.last_outcome='Latest manager discussion'
+        self.scope.remarks='Earlier workbook note'
+        self.assertEqual(self.scope.followup_note,'Latest manager discussion')
+        self.assertIn('Last follow-up date not recorded',self.scope.issues)
+        self.assertNotIn('Follow-up note not recorded',self.scope.issues)
+        self.scope.last_outcome='';self.scope.remarks='Not Updated'
+        self.assertIn('Follow-up note not recorded',self.scope.issues)
+        self.scope.last_follow_up=self.today;self.scope.remarks='Discussed with manager'
+        self.scope.next_follow_up=self.today+timedelta(days=2)
+        self.assertFalse(any('reminder date' in x for x in self.scope.issues))
+
+    def test_finance_unknown_and_source_discrepancy_still_require_review(self):
+        from modules.pending_billing.models import ImportRow
+        from modules.pending_billing.presentation import prepare
+        batch=ImportBatch.objects.create(filename='review.xlsx',sha256='d'*64,actor=self.admin)
+        ImportRow.objects.create(batch=batch,sheet='Supply Project List',row_number=2,scope=self.scope,
+            issues=['Missing Customer PO Number','Source balance differs from PO minus invoices; review'])
+        self.scope.opening_supply_billed=None;self.scope.supply_verified=False
+        scope=prepare(self.scope)
+        self.assertIn('Supply balance needs verification',scope.visible_issues)
+        self.assertIn('Source balance differs from PO minus invoices; review',scope.visible_issues)
+        self.assertNotIn('Missing Customer PO Number',scope.visible_issues)
+
     def test_zero_is_real_balance_and_empty_dashboard_is_unknown(self):
         from modules.pending_billing.templatetags.pending_money import inr
         self.assertEqual(inr(None),'Unknown')

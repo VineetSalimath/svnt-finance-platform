@@ -106,21 +106,31 @@ class Scope(models.Model):
         return sum((c['balance'] for c in self.components if c['verified'] and c['balance'] is not None), ZERO)
 
     @property
+    def followup_note(self):
+        """Imported remarks are usable follow-up context, not a second required entry."""
+        for value in (self.last_outcome, self.remarks):
+            if value.strip().casefold() not in {'', '-', 'not updated', 'n/a', 'na'}:
+                return value.strip()
+        return ''
+
+    @property
     def issues(self):
         issues = []
-        for field, label in [('customer', 'customer'), ('customer_po_number', 'Customer PO Number'), ('owner_id', 'internal owner'),
-                             ('next_follow_up', 'next follow-up date')]:
+        for field, label in [('customer', 'customer'), ('customer_po_number', 'Customer PO Number'), ('owner_id', 'internal owner')]:
             if not getattr(self, field): issues.append('Missing ' + label)
+        if self.status != 'closed' and not (self.next_follow_up or self.expected_billing_date):
+            issues.append('No reminder date: set expected billing or next follow-up')
         if not self.status and not self.source_status: issues.append('Missing status')
         if self.closure_needs_review: issues.append('Closure needs review')
-        if not self.last_follow_up or not self.last_outcome: issues.append('Follow-up details missing')
+        if not self.last_follow_up: issues.append('Last follow-up date not recorded')
+        if not self.followup_note: issues.append('Follow-up note not recorded')
         for c in self.components:
             if not c['verified'] or c['balance'] is None: issues.append(c['label'] + ' balance needs verification')
             if c['balance'] is not None and c['balance'] < 0: issues.append(c['label'] + ' is overbilled')
         return issues
 
     def needs_update(self, stale_days=14):
-        return self.status != 'closed' and (bool(self.issues) or self.last_follow_up < timezone.localdate()-timedelta(days=stale_days)
+        return self.status != 'closed' and (bool(self.issues) or bool(self.last_follow_up and self.last_follow_up < timezone.localdate()-timedelta(days=stale_days))
                 or bool(self.next_follow_up and self.next_follow_up <= timezone.localdate()))
 
 
