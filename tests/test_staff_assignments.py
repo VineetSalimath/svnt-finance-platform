@@ -7,12 +7,13 @@ from unittest.mock import patch, Mock
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
+from django.db import transaction, IntegrityError
 from django.test import TestCase
 from django.utils import timezone
 from django.core.management import call_command, CommandError
 from webapp.models import StaffAlias, InternalTeam
-from modules.pending_billing.models import Scope, FollowUpAssignment, Audit, Notification, ReminderPolicy
-from modules.pending_billing.assignments import initialize_assignment, recipient_preview, save_assignment
+from modules.pending_billing.models import Scope, FollowUpAssignment, FollowUpRecipient, Audit, Notification, ReminderPolicy
+from modules.pending_billing.assignments import initialize_assignment, recipient_preview, save_assignment, resolve_source_assignees
 from modules.pending_billing.assignment_forms import AssignmentForm
 from modules.pending_billing.access import visible_scopes
 from modules.pending_billing import mail
@@ -38,7 +39,7 @@ class StaffAssignmentTests(TestCase):
         self.scope.refresh_from_db()
         self.assertEqual(self.scope.owner, self.owner)
         self.assertEqual(self.scope.salesperson, self.owner)
-        self.assertEqual(self.scope.followup_assignment.team, self.team)
+        self.assertEqual(self.scope.followup_assignment.recipients.get().team, self.team)
         version, audits = self.scope.version, Audit.objects.count()
         self.assertFalse(initialize_assignment(self.scope, self.admin))
         self.scope.refresh_from_db()
@@ -48,7 +49,7 @@ class StaffAssignmentTests(TestCase):
         initialize_assignment(self.scope, self.admin)
         with patch('svnt.outlook_mail.requests.post') as network:
             route = recipient_preview(self.scope)
-        self.assertEqual(route['to'], 'purchase@svntech.com')
+        self.assertEqual(route['to'], ['purchase@svntech.com'])
         self.assertEqual(set(route['cc']), {'owner@svntech.com','vineet@svntech.com','amcsupport@svntech.com'})
         self.assertFalse(route['issues'])
         self.assertTrue(route['preview_only'])
@@ -57,26 +58,73 @@ class StaffAssignmentTests(TestCase):
     def test_blank_followup_defaults_to_owner_but_unknown_name_does_not(self):
         self.scope.source_followup_person = ''
         initialize_assignment(self.scope, self.admin)
-        self.assertEqual(self.scope.followup_assignment.person_id, self.owner.pk)
+        self.assertEqual(self.scope.followup_assignment.recipients.get().person_id, self.owner.pk)
         self.assertNotIn(self.owner.email, recipient_preview(self.scope)['cc'])
         other = Scope.objects.create(project_no='SYNTHETIC-2', owner=self.owner, source_followup_person='Unresolved', created_by=self.admin)
         initialize_assignment(other, self.admin)
-        self.assertIsNone(other.followup_assignment.person_id)
+        self.assertFalse(other.followup_assignment.recipients.exists())
         self.assertTrue(recipient_preview(other)['issues'])
 
     def test_assignment_updates_are_audited_and_do_not_change_owner(self):
         initialize_assignment(self.scope, self.admin)
-        form = AssignmentForm({'version':self.scope.version,'person':self.worker.pk,'reason':'Next action changed'})
+        form = AssignmentForm({'version':self.scope.version,'people':[self.worker.pk],'reason':'Next action changed'})
         self.assertTrue(form.is_valid(),form.errors)
         save_assignment(self.scope,form,self.admin)
         self.scope.refresh_from_db()
         self.assertEqual(self.scope.owner_id,self.owner.pk)
-        self.assertEqual(self.scope.followup_assignment.person_id,self.worker.pk)
+        self.assertEqual(self.scope.followup_assignment.recipients.get().person_id,self.worker.pk)
         self.assertTrue(Audit.objects.filter(action='followup_assignment_changed').exists())
         with self.assertRaises(ValidationError): save_assignment(self.scope,form,self.admin)
         initialize_assignment(self.scope,self.admin)
         self.scope.refresh_from_db()
-        self.assertEqual(self.scope.followup_assignment.person_id,self.worker.pk)
+        self.assertEqual(self.scope.followup_assignment.recipients.get().person_id,self.worker.pk)
+
+    def test_all_named_people_are_assigned_and_receive_one_copy(self):
+        StaffAlias.objects.create(normalized_name='known worker',source_name='Known Worker',user=self.worker)
+        for separator in [' & ', ' and ', ', ', '; ', ' + ']:
+            people,teams,unresolved=resolve_source_assignees('Known Owner'+separator+'Known Worker'+separator+'Known Owner')
+            self.assertEqual({p.pk for p in people},{self.owner.pk,self.worker.pk})
+            self.assertFalse(teams or unresolved)
+        self.scope.source_followup_person='Known Owner & Known Worker'
+        initialize_assignment(self.scope,self.admin)
+        self.assertEqual(self.scope.followup_assignment.recipients.count(),2)
+        route=recipient_preview(self.scope)
+        self.assertEqual(set(route['to']),{self.owner.email,self.worker.email})
+        self.assertEqual(set(route['cc']),{'vineet@svntech.com','amcsupport@svntech.com'})
+        self.assertFalse(route['issues'])
+        self.assertTrue(visible_scopes(self.worker).filter(pk=self.scope.pk).exists())
+
+    def test_unknown_person_does_not_silently_reduce_multi_person_assignment(self):
+        people,teams,unresolved=resolve_source_assignees('Known Owner & Unknown Person')
+        self.assertEqual(unresolved,['Unknown Person'])
+        self.assertFalse(people or teams)
+        self.scope.source_followup_person='Known Owner & Unknown Person'
+        initialize_assignment(self.scope,self.admin)
+        self.assertFalse(self.scope.followup_assignment.recipients.exists())
+        self.assertTrue(recipient_preview(self.scope)['issues'])
+
+    def test_database_rejects_duplicate_and_mixed_recipient_rows(self):
+        initialize_assignment(self.scope,self.admin)
+        assignment=self.scope.followup_assignment
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FollowUpRecipient.objects.create(assignment=assignment,team=self.team)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FollowUpRecipient.objects.create(assignment=assignment,person=self.owner,team=self.team)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FollowUpRecipient.objects.create(assignment=assignment)
+
+    def test_multi_person_reassignment_revokes_removed_person_access(self):
+        initialize_assignment(self.scope,self.admin)
+        form=AssignmentForm({'version':self.scope.version,'people':[self.owner.pk,self.worker.pk],'reason':'Joint follow-up'})
+        self.assertTrue(form.is_valid(),form.errors)
+        save_assignment(self.scope,form,self.admin)
+        self.scope.refresh_from_db()
+        self.assertEqual(self.scope.followup_assignment.recipients.count(),2)
+        self.assertTrue(visible_scopes(self.worker).filter(pk=self.scope.pk).exists())
+        form=AssignmentForm({'version':self.scope.version,'people':[self.owner.pk],'reason':'Owner now following up'})
+        self.assertTrue(form.is_valid(),form.errors)
+        save_assignment(self.scope,form,self.admin)
+        self.assertFalse(visible_scopes(self.worker).filter(pk=self.scope.pk).exists())
 
     def test_assignment_visibility_is_limited_to_current_person_or_team_member(self):
         initialize_assignment(self.scope,self.admin)
@@ -86,9 +134,9 @@ class StaffAssignmentTests(TestCase):
         self.team.members.remove(self.worker)
         self.assertFalse(visible_scopes(self.worker).filter(pk=self.scope.pk).exists())
 
-    def test_conflicting_targets_and_unverified_team_are_rejected(self):
-        form=AssignmentForm({'version':1,'person':self.worker.pk,'team':self.team.pk,'reason':'Invalid'})
-        self.assertFalse(form.is_valid())
+    def test_people_and_teams_can_be_combined_but_unverified_mailbox_is_flagged(self):
+        form=AssignmentForm({'version':1,'people':[self.worker.pk],'teams':[str(self.team.pk)],'reason':'Invalid'})
+        self.assertTrue(form.is_valid(),form.errors)
         initialize_assignment(self.scope,self.admin)
         self.team.email_verified=False; self.team.save()
         self.scope.refresh_from_db()

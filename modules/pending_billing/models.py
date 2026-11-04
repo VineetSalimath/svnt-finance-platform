@@ -128,17 +128,30 @@ class FollowUpAssignment(models.Model):
     """Current action owner, independent of the accountable project owner."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     scope = models.OneToOneField(Scope, on_delete=models.PROTECT, related_name='followup_assignment')
-    person = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='billing_followup_assignments')
-    team = models.ForeignKey('webapp.InternalTeam', null=True, blank=True, on_delete=models.PROTECT, related_name='billing_followup_assignments')
     review_note = models.TextField(blank=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     updated_at = models.DateTimeField(auto_now=True)
 
+    def __str__(self):
+        return ', '.join(str(recipient) for recipient in self.recipients.all()) or 'Needs assignment'
+
+
+class FollowUpRecipient(models.Model):
+    assignment = models.ForeignKey(FollowUpAssignment, on_delete=models.CASCADE, related_name='recipients')
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='billing_followup_recipients')
+    team = models.ForeignKey('webapp.InternalTeam', null=True, blank=True, on_delete=models.PROTECT, related_name='billing_followup_recipients')
+
     class Meta:
-        constraints = [models.CheckConstraint(condition=~models.Q(person__isnull=False, team__isnull=False), name='billing_followup_one_target')]
+        ordering = ['pk']
+        constraints = [
+            models.CheckConstraint(condition=(models.Q(person__isnull=False, team__isnull=True) |
+                models.Q(person__isnull=True, team__isnull=False)), name='billing_recipient_one_target'),
+            models.UniqueConstraint(fields=['assignment', 'person'], condition=models.Q(person__isnull=False), name='billing_recipient_person_unique'),
+            models.UniqueConstraint(fields=['assignment', 'team'], condition=models.Q(team__isnull=False), name='billing_recipient_team_unique'),
+        ]
 
     def __str__(self):
-        return (self.person.get_full_name() or self.person.username) if self.person_id else (self.team.name if self.team_id else 'Needs assignment')
+        return (self.person.get_full_name() or self.person.username) if self.person_id else self.team.name
 
 
 class InvoiceLink(models.Model):

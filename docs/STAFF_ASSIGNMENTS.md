@@ -12,15 +12,17 @@ InternalTeam stores an approved mailbox and explicit membership. Teams are not s
 
 ## Ownership and assignment
 
-Scope.owner is the accountable project owner. FollowUpAssignment references a scope and either a person, a team or an explicit unresolved state. The assignment has its own UUID; changes use the scope version for concurrency checks and write before/after audit entries. Reassignment does not change ownership, balances or dates.
+Scope.owner is the accountable project owner. FollowUpAssignment references a scope and has zero or more FollowUpRecipient rows. Each recipient links to exactly one person or team, enforced by a SQL check; unique constraints prevent duplicate people/teams within an assignment. Zero recipients means unresolved. Multiple people and teams may share the same follow-up. The assignment has its own UUID; changes use the scope version for concurrency checks and write before/after audit entries. Reassignment does not change ownership, balances or dates.
 
-On new record creation, approved salesperson aliases fill missing owner/salesperson fields. Approved follow-up aliases establish the initial assignment. If the source follow-up field is empty, the initial assignment defaults to the owner. An unknown or multi-person source name is held for review rather than silently falling back. Re-importing existing records preserves current owners and assignments.
+On new record creation, approved salesperson aliases fill missing owner/salesperson fields. Approved follow-up aliases establish the initial assignment. If the source follow-up field is empty, the initial assignment defaults to the owner. Lists separated by ampersand, “and”, comma, semicolon or plus resolve to all named recipients, for example “Vikesh & Soumendra”. Exact approved aliases are resolved first. Repeated names are deduplicated. If any name is unknown, inactive or ambiguous, hold the entire assignment for review rather than silently dropping someone or falling back to the owner. Re-importing existing records preserves current owners and assignments.
 
 Original salesperson/follow-up text is read-only in the scope form and remains in import history. Administrators can view confirmed contacts and unmapped names at `/pending-billing/staff/` and change assignments from each record.
 
 ## Email status
 
-All local sending remains paused. The new recipient preview is read-only: To is the person/team; CC is the project owner, Vineet and Sampath, deduplicated against To. Unresolved owners, unavailable users or unverified team mailboxes produce visible issues.
+All local sending remains paused. The new recipient preview is read-only: To contains every selected person/team; CC is the project owner, Vineet and Sampath, deduplicated against all To recipients and against each other. Unresolved owners, unavailable users or unverified team mailboxes produce visible issues. All assigned staff and authorized members of any assigned team can access the record; removed assignees lose assignment-derived access.
+
+Migration 0009 copies every existing single person/team assignment into the new recipient table before removing the old fields. It preserves assignment UUIDs and history. A downgrade refuses to silently discard additional recipients; restore the backup if a rollback is required after joint assignments have been created.
 
 This phase does not replace the delivery engine with assignment-aware sending. The legacy sender deliberately excludes follow-up records that have a FollowUpAssignment, including stale queued notices, so it cannot fall back to mailing the owner. Weekly summaries remain a separate owner-based workflow. Complete and test assignment-aware delivery, grouping, recipient-change checks and CC audit before resuming mail. No test or scheduled email is authorized by contact import.
 

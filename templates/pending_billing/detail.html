@@ -8,7 +8,7 @@
 <details><summary>Follow-up email recipient preview</summary>
 <p>Preview only. Assignment routing is being implemented; this preview does not queue or send mail.</p>
 {% if routing.paused %}<p><strong>Email sending is paused or unavailable.</strong></p>{% endif %}
-<p>From: {{ routing.sender|default:'Not configured' }}<br>To: {{ routing.name }} {{ routing.to|default:'Needs assignment' }}<br>CC: {{ routing.cc|join:', ' }}</p>
+<p>From: {{ routing.sender|default:'Not configured' }}<br>To: {{ routing.to|join:', '|default:'Needs assignment' }}<br>CC: {{ routing.cc|join:', ' }}</p>
 {% for issue in routing.issues %}<p>{{ issue }}</p>{% endfor %}
 <p>The project owner, Vineet and Sampath receive every follow-up. A recipient already in To is not repeated in CC.</p></details></section>
 {% if scope.issues %}<section class="card"><h2>Needs attention</h2>{% for issue in scope.issues %}<div>{{ issue }}</div>{% endfor %}</section>{% endif %}

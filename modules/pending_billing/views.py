@@ -163,8 +163,9 @@ def assign_followup(request, pk):
     from .assignments import save_assignment
     scope = get_object_or_404(visible_scopes(request.user), pk=pk)
     assignment = getattr(scope, 'followup_assignment', None)
-    initial = {'version': scope.version, 'person': assignment.person_id if assignment else scope.owner_id,
-               'team': assignment.team_id if assignment else None}
+    initial = {'version': scope.version,
+               'people': list(assignment.recipients.exclude(person=None).values_list('person_id', flat=True)) if assignment else ([scope.owner_id] if scope.owner_id else []),
+               'teams': list(assignment.recipients.exclude(team=None).values_list('team_id', flat=True)) if assignment else []}
     form = AssignmentForm(request.POST if request.method == 'POST' else None, initial=initial)
     if request.method == 'POST' and form.is_valid():
         try:
@@ -181,14 +182,14 @@ def assign_followup(request, pk):
 def staff_directory(request):
     require(request.user, 'admin')
     from webapp.models import StaffContact, StaffAlias, InternalTeam
-    from .assignments import normalize_name
+    from .assignments import normalize_name, resolve_source_assignees
     aliases = {a.normalized_name: a for a in StaffAlias.objects.select_related('user', 'team')}
-    source_names = set(Scope.objects.exclude(source_salesperson='').values_list('source_salesperson', flat=True))
-    source_names.update(Scope.objects.exclude(source_followup_person='').values_list('source_followup_person', flat=True))
+    source_names = set(name for name in Scope.objects.exclude(source_salesperson='').values_list('source_salesperson', flat=True) if normalize_name(name) not in aliases)
+    source_names.update(name for name in Scope.objects.exclude(source_followup_person='').values_list('source_followup_person', flat=True) if resolve_source_assignees(name)[2])
     return render(request, 'pending_billing/staff_directory.html', context(request,
         contacts=StaffContact.objects.select_related('user').order_by('user__first_name'),
         teams=InternalTeam.objects.order_by('name'),
-        unresolved=sorted(name for name in source_names if normalize_name(name) not in aliases)))
+        unresolved=sorted(source_names)))
 
 
 @never_cache
