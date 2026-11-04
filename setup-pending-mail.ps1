@@ -30,6 +30,7 @@ $mailTask.Settings.Enabled = $false
 Register-ScheduledTask -TaskName $mailTaskName -InputObject $mailTask -Force | Out-Null
 if ($PrepareOnly) { Write-Host 'Daily 09:30 IST task prepared and disabled. Run this script without -PrepareOnly to activate.'; return }
 . (Join-Path $PSScriptRoot 'scripts\entra-secret.ps1')
+Write-Host ('Pending billing sender: ' + $mailProfile.sender + '. Authorize this mailbox in Exchange before activation.')
 $mailSecure = Read-Host 'Reminder app client secret VALUE (hidden; saved encrypted for this Windows user)' -AsSecureString
 try {
     Save-SvntEntraSecret -Path (Join-Path $mailData 'credentials\pending-mail-secret.dpapi.json') -TenantId $mailProfile.tenant_id -ClientId $mailProfile.client_id -Secret $mailSecure

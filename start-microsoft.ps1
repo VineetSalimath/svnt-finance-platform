@@ -14,6 +14,9 @@ $taskNames = @('SVNT_ENV','SVNT_ALLOWED_HOSTS','SVNT_ENTRA_ENABLED','SVNT_LOCAL_
     'SVNT_PENDING_MAIL_TENANT_ID','SVNT_PENDING_MAIL_CLIENT_ID','SVNT_PENDING_MAIL_CLIENT_SECRET',
     'SVNT_PENDING_MAIL_SENDER','SVNT_PENDING_MAIL_INTERNAL_DOMAINS','SVNT_PENDING_MAIL_BASE_URL',
     'SVNT_PENDING_MAIL_ENABLED','SVNT_PENDING_MAIL_MODE')
+foreach ($taskMailField in @('TENANT_ID','CLIENT_ID','CLIENT_SECRET','SENDER','INTERNAL_DOMAINS','BASE_URL','ENABLED','MODE')) {
+    $taskNames += 'SVNT_RECEIVABLES_MAIL_' + $taskMailField
+}
 $taskPrevious = @{}
 foreach ($taskName in $taskNames) { $taskPrevious[$taskName] = [Environment]::GetEnvironmentVariable($taskName, 'Process') }
 try {
@@ -31,6 +34,11 @@ try {
         . (Join-Path $PSScriptRoot 'scripts\pending-mail-environment.ps1')
         try { Set-SvntPendingMailEnvironment -DataPath $taskDataPath }
         catch { Write-Warning 'Saved mail credential unavailable. Finance can still start; run setup-pending-mail.ps1 to repair mail.' }
+    }
+    if (-not $env:SVNT_RECEIVABLES_MAIL_CLIENT_SECRET -and (Test-Path -LiteralPath (Join-Path $taskDataPath 'credentials\receivables-mail-secret.dpapi.json'))) {
+        . (Join-Path $PSScriptRoot 'scripts\pending-mail-environment.ps1')
+        try { Set-SvntModuleMailEnvironment -DataPath $taskDataPath -Module receivables }
+        catch { Write-Warning 'Receivables mail credential unavailable. Run setup-receivables-mail.ps1 to repair that connection.' }
     }
     $taskIdentity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
     & icacls.exe $taskDataPath /inheritance:r /grant:r "${taskIdentity}:(OI)(CI)F" 'SYSTEM:(OI)(CI)F' | Out-Null

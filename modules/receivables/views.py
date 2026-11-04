@@ -233,7 +233,10 @@ def settings_view(request):
                 audit(None,request.user,'reminder_policy_changed',{k:str(v) for k,v in form.cleaned_data.items()})
             messages.success(request,'Internal reminder settings saved. Server scheduling and email credentials are configured separately.')
             return redirect('receivables:settings')
+    from . import outlook
+    from .notifications import outlook_selected
     return render(request,'receivables/settings.html',context(request,form=form,roles=ROLE_PERMISSIONS,
+        mail_connection=outlook.configuration() if outlook_selected() else None,
         company_users=get_user_model().objects.filter(is_active=True),audit=Activity.objects.filter(item__isnull=True)[:30]))
 
 

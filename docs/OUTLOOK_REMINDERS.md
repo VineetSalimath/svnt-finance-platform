@@ -1,5 +1,19 @@
 # Outlook reminders for Pending Billing
 
+## Separate senders for each module
+
+The local SVNT sender mapping is **Pending Billing: billing@svntech.com** and **Receivables and retention: rehman@svntech.com**. Both receivable and retention records use the receivables module connection. Changing one module's sender, secret, mode or enabled switch does not change the other. There is no fallback to another module's mailbox or secret.
+
+- Pending Billing uses `var/pending-mail.local.json`, environment prefix `SVNT_PENDING_MAIL_`, and `var/credentials/pending-mail-secret.dpapi.json`.
+- Receivables and retention use `var/receivables-mail.local.json`, environment prefix `SVNT_RECEIVABLES_MAIL_`, and `var/credentials/receivables-mail-secret.dpapi.json`. The JSON keys and suffixes are the same as the configuration table below.
+- `start-microsoft.ps1` loads each saved credential independently. The settings page for each module displays its own sender and readiness.
+
+Create and authorize the billing mailbox before enabling its schedule. The existing Exchange RBAC scope for Rehman must remain in place for receivables. The same dedicated mail app can be granted a second, narrowly scoped `Application Mail.Send` assignment for the billing mailbox, or a separate mail app can be used by changing only the pending billing profile. Keep both separate from the platform sign-in app. Follow [Microsoft's application RBAC instructions](https://learn.microsoft.com/en-us/exchange/permissions-exo/application-rbac); do not replace Rehman's scope or grant tenant-wide mail access.
+
+To store the receivables mail credential locally, run `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "B:\svnt-finance-platform\setup-receivables-mail.ps1"`. This does not enable its reminder policy, change its cadence, install a task or send email. Its existing server job can use `scripts/run-receivables-mail.ps1 -Deliver`. Without `-Deliver`, that job only queues notices. Pending billing's Friday/due-date/five-day schedule continues to belong to pending billing only.
+
+When a receivables Outlook profile or any `SVNT_RECEIVABLES_MAIL_` variable is present, that module uses Outlook and never falls back to legacy SMTP. While Outlook is disabled, disconnected or in test mode, queued notices stay pending. Successful Microsoft acceptance is recorded as `accepted`, with the sender and provider reference in the audit log; this does not confirm inbox delivery. Installations without a receivables Outlook configuration retain their existing SMTP configuration.
+
 Pending Billing sends three separate types of internal email using Microsoft Graph: a Friday summary of all open assigned records, reminders on their billing/follow-up due dates, and overdue follow-ups every five calendar days. Each owner receives at most one email of each type per day, containing only their eligible records. A Friday summary does not suppress other alerts. Only active platform users with Pending Billing access and company email addresses receive messages; customer contact fields are never used. Email sending is off by default and the transport defaults to test mode. The Outlook desktop app does not need to be open.
 
 ## What is available locally

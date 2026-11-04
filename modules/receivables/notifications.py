@@ -1,5 +1,7 @@
 """Internal notifications only. Customer addresses are never used as recipients."""
 import os
+import uuid
+from django.conf import settings
 from urllib.parse import urlparse
 from django.core.mail import EmailMessage, get_connection
 from django.db import transaction
@@ -7,6 +9,12 @@ from django.utils import timezone
 from .access import allowed, visible_items
 from .models import WorkItem, ReminderPolicy, Notification
 from .services import audit
+from . import outlook
+
+
+def outlook_selected():
+    return ((settings.DATA_DIR / 'receivables-mail.local.json').exists() or
+            any(key.startswith('SVNT_RECEIVABLES_MAIL_') for key in os.environ))
 
 
 def reason_due(item, policy, today):
@@ -57,10 +65,17 @@ def internal_content(notice):
 
 class EmailTransport:
     def send(self, recipient, subject, body):
+        if outlook_selected():
+            config = outlook.configuration()
+            self.sender = config['sender']
+            state, result, self.request_id = outlook.OutlookTransport().send(
+                self.sender, recipient, subject, body, request_id=uuid.uuid4())
+            return state, result
         if os.environ.get('SVNT_TRACKER_EMAIL_ENABLED')!='1':
             return 'blocked','Email delivery is disabled in the server environment'
         host=os.environ.get('SVNT_TRACKER_SMTP_HOST','')
         sender=os.environ.get('SVNT_TRACKER_EMAIL_FROM','')
+        self.sender = sender
         if not host or not sender: return 'blocked','SMTP host and sender are required'
         tls=os.environ.get('SVNT_TRACKER_SMTP_TLS','1')=='1'
         ssl=os.environ.get('SVNT_TRACKER_SMTP_SSL','0')=='1'
@@ -80,6 +95,10 @@ class WhatsAppTransport:
 def deliver_pending(transport=None):
     policy=ReminderPolicy.objects.filter(pk=1,enabled=True,email_enabled=True).first()
     if not policy: return 0
+    if transport is None and outlook_selected():
+        config = outlook.configuration()
+        # Leave notices pending while disconnected/test-only; never fall back to SMTP.
+        if not config['ready'] or config['mode'] != 'live': return 0
     transport=transport or EmailTransport()
     count=0
     # A claimed delivery is never automatically retried: SMTP may accept a message before a process dies.
@@ -97,7 +116,9 @@ def deliver_pending(transport=None):
                     state,result='uncertain','Delivery failed or acceptance is uncertain. Check provider logs before any manual resend.'
         with transaction.atomic():
             Notification.objects.filter(pk=notice.pk).update(status=state,result=result,recipient_address=address,
-                content=body,sent_at=timezone.now() if state=='sent' else None)
-            audit(notice.item,None,'notification_result',{'notification':str(notice.pk),'status':state,'result':result})
+                content=body,sent_at=timezone.now() if state in {'sent', 'accepted'} else None)
+            audit(notice.item,None,'notification_result',{'notification':str(notice.pk),'status':state,'result':result,
+                'sender':getattr(transport, 'sender', '') if state != 'suppressed' else '',
+                'request_id':getattr(transport, 'request_id', '') if state != 'suppressed' else ''})
         count+=1
     return count
