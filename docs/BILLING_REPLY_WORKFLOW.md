@@ -22,6 +22,12 @@ Inbox rules that move replies to other folders must be accounted for before acti
 
 ## Already verified workbook data
 
+### Manual ERP invoice report
+
+The **Invoice raised** action accepts ERP invoice number, invoice date and the project's supply basic amount excluding GST. Current follow-up users with project access can submit; closed/sample scopes, nonpositive amounts, future dates, duplicate invoice numbers within a scope and stale submissions are rejected. Each report retains its author, timestamp and Accounts review outcome.
+
+Reporting places the project on the existing Accounts review hold. Queued and future manager reminders are suppressed while the hold is present; Friday summaries and pending totals retain the project. Reports do not alter opening values, verification, invoice allocations, ownership, follow-up dates or closure status. Accounts reviews the supplied details, links verified Receivables invoices or records rejection, then clears the hold. Open records with remaining supply balance resume their normal reminders when mail is enabled. Partial billing never closes the project; final closure still requires a verified zero balance.
+
 **Confirm workbook balances** accepts a single snapshot date, record selection and verification statement. It records that confirmation once for eligible imported records without changing amounts. Unchanged reimports preserve verification and the original snapshot date. Changed financial values require a new snapshot confirmation; records with financial history continue through audited invoice/adjustment controls. Source anomalies cannot be batch-certified. This is not a requirement for managers to verify Finance data repeatedly.
 
 Vineet confirmed the current imported workbook totals as of **4 November 2026**, excluding Sridhar. Apply that confirmation only to the eligible non-Sridhar imported records; retain source/audit evidence and leave excluded workbook rows untouched.

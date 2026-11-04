@@ -348,6 +348,27 @@ class EmailDelivery(models.Model):
         ordering = ['-created_at']
 
 
+class InvoiceReport(models.Model):
+    """An ERP invoice report awaiting Accounts reconciliation, not a ledger entry."""
+    scope = models.ForeignKey(Scope, on_delete=models.PROTECT, related_name='invoice_reports')
+    invoice_number = models.CharField(max_length=180)
+    normalized_number = models.CharField(max_length=180)
+    invoice_date = models.DateField()
+    amount = models.DecimalField(max_digits=19, decimal_places=2, validators=[MinValueValidator(Decimal('0.01'))])
+    reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
+    reported_at = models.DateTimeField(auto_now_add=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ['-reported_at','-pk']
+        constraints = [
+            models.UniqueConstraint(fields=['scope','normalized_number'], name='pending_invoice_report_unique'),
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name='pending_invoice_report_positive'),
+        ]
+
+
 class MailSyncCursor(models.Model):
     mailbox = models.EmailField()
     folder = models.CharField(max_length=100)

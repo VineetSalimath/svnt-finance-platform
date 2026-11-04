@@ -2,7 +2,7 @@ import json
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import transaction,IntegrityError
 from django.shortcuts import render,redirect,get_object_or_404
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.cache import never_cache
@@ -115,4 +115,22 @@ def accounts_review(request,pk):
             messages.success(request,'Accounts review recorded. Open records resume normal reminders when mail is enabled; balances and closure are unchanged.')
             return redirect('pending_billing:detail',pk=scope.pk)
         except ValidationError as exc:form.add_error(None,error_message(exc))
-    return render(request,'pending_billing/form.html',context(request,form=form,scope=scope,title='Record Accounts review and clear the review hold'))
+    return render(request,'pending_billing/accounts_review.html',context(request,form=form,scope=scope,
+        reports=scope.invoice_reports.filter(reviewed_at__isnull=True).select_related('reported_by')))
+
+
+@never_cache
+@module_required('pending_billing')
+@require_http_methods(['GET','POST'])
+def invoice_raised(request,pk):
+    require(request.user,'followup')
+    from .invoice_reports import InvoiceRaisedForm,report_invoice
+    scope=get_object_or_404(visible_scopes(request.user),pk=pk)
+    form=InvoiceRaisedForm(request.POST or None,initial={'version':scope.version})
+    if request.method=='POST' and form.is_valid():
+        try:
+            report_invoice(scope,form,request.user)
+            messages.success(request,'Invoice reported. Manager reminders are on hold until Accounts reviews it. The project remains open and its balance is unchanged. No email sent.')
+            return redirect('pending_billing:detail',pk=scope.pk)
+        except (ValidationError,IntegrityError) as exc:form.add_error(None,error_message(exc))
+    return render(request,'pending_billing/invoice_raised.html',context(request,scope=scope,form=form))

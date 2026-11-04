@@ -1,0 +1,7 @@
+{% extends 'pending_billing/base.html' %}{% block pending_content %}
+<h1>Accounts review</h1><p><a href="{% url 'pending_billing:detail' scope.pk %}">{{ scope.project_no }}</a> · {{ scope.customer }}</p>
+<p>Check the reported invoice details. Link verified invoices before clearing this hold, or explain why a report was rejected. Completing this review does not change amounts or close the project. An open project resumes reminders when mail is enabled; partial billing stays open for the remaining balance.</p>
+{% include 'pending_billing/invoice_report_table.html' with reports=reports %}
+{% if can_manage %}<p><a href="{% url 'pending_billing:link' scope.pk %}">Link Receivables invoice</a></p>{% endif %}
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Record review and clear reminder hold</button> <a href="{% url 'pending_billing:detail' scope.pk %}">Cancel</a></form>
+{% endblock %}

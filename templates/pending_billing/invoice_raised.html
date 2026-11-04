@@ -1,0 +1,5 @@
+{% extends 'pending_billing/base.html' %}{% block pending_content %}
+<h1>Invoice raised</h1><p><a href="{% url 'pending_billing:detail' scope.pk %}">{{ scope.project_no }}</a> · {{ scope.customer }} · PO {{ scope.customer_po_number }}</p>
+<p>This puts the project into Accounts review and pauses manager reminders. Accounts will check and link the ERP invoice before the pending balance changes. Partial billing does not close the project.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="primary">Report invoice and pause reminders</button> <a href="{% url 'pending_billing:detail' scope.pk %}">Cancel</a></form>
+{% endblock %}

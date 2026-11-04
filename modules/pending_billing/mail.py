@@ -36,7 +36,7 @@ def content(recipient, scopes, policy, today, config, kind):
                   f'{"Verified" if component["verified"] else "Provisional / unverified"}: INR {balance:,.2f} basic')
         lines.extend([f'Project: {scope.project_no or scope.pk}', f'Customer: {scope.customer or "Missing"}',
                       f'Customer PO: {scope.customer_po_number or "Missing"}', f'Pending supply: {amount}'])
-        if scope.accounts_review_pending: lines.append('Billing reported done — awaiting Accounts review. Balance remains pending until reconciled.')
+        if scope.accounts_review_pending: lines.append('Invoice or billing update reported — awaiting Accounts review. Balance remains pending until reconciled.')
         if kind != 'summary': lines.append(f'Action: {reason_for_kind(scope, policy, today, kind)}')
         lines.append(f'Billing date: {scope.expected_billing_date or "Not set"}; next follow-up: {scope.next_follow_up or "Not set"}')
         if config['base_url']: lines.append(f'Open record: {config["base_url"]}/pending-billing/scopes/{scope.pk}/')

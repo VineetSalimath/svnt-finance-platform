@@ -1,0 +1,3 @@
+<div class="table-scroll"><table><thead><tr><th>ERP invoice</th><th>Invoice date</th><th>Supply basic INR</th><th>Reported by</th><th>Accounts review</th></tr></thead><tbody>
+{% for report in reports %}<tr><td>{{ report.invoice_number }}</td><td>{{ report.invoice_date|date:'d M Y' }}</td><td>{{ report.amount|floatformat:'2g' }}</td><td>{{ report.reported_by.get_full_name|default:report.reported_by.username }}<br>{{ report.reported_at }}</td><td>{% if report.reviewed_at %}Reviewed {{ report.reviewed_at }} · {{ report.reviewed_by.get_full_name|default:report.reviewed_by.username }}<p>{{ report.review_note|linebreaksbr }}</p>{% else %}Awaiting Accounts review{% endif %}</td></tr>{% empty %}<tr><td colspan="5">No invoice reports.</td></tr>{% endfor %}
+</tbody></table></div>

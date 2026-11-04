@@ -184,4 +184,7 @@ def review_accounts(scope,version,note,actor):
     if not current.accounts_review_pending:raise ValidationError('This record is no longer awaiting Accounts review.')
     current.accounts_review_pending=False;current.accounts_review_since=None
     current.save(update_fields=['accounts_review_pending','accounts_review_since'])
-    audit(current,actor,'accounts_review_completed',{'note':note,'financial_values_changed':False,'status':current.status})
+    reports=current.invoice_reports.filter(reviewed_at__isnull=True)
+    report_ids=list(reports.values_list('pk',flat=True))
+    reports.update(reviewed_at=timezone.now(),reviewed_by=actor,review_note=note.strip())
+    audit(current,actor,'accounts_review_completed',{'note':note,'invoice_reports':report_ids,'financial_values_changed':False,'status':current.status})

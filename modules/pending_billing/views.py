@@ -51,7 +51,7 @@ def dashboard(request):
         if field in params: rows = [r for r in rows if getattr(r, field) == params[field]]
     def active(r): return r.status != 'closed' and not r.closure_needs_review
     predicates = {
-        'accounts_review': ('Billing reported done · Accounts review', lambda r: r.accounts_review_pending),
+        'accounts_review': ('Awaiting Accounts review', lambda r: r.accounts_review_pending),
         'needs_update': ('Stale follow-ups', lambda r: active(r) and r.last_follow_up and r.last_follow_up < today-timedelta(days=stale_days)),
         'overdue_billing': ('Billing overdue', lambda r: active(r) and r.expected_billing_date and r.expected_billing_date < today),
         'upcoming_billing': ('Billing in 7 days', lambda r: active(r) and r.expected_billing_date and today <= r.expected_billing_date <= today+timedelta(days=7)),
@@ -137,6 +137,7 @@ def detail(request, pk):
         fields=[(field.label, getattr(scope, key)) for key,field in ScopeForm(instance=scope).fields.items() if key not in ['version','reason']],
         source=getattr(scope, 'source_row', None), routing=recipient_preview(scope),
         email_replies=Paginator(scope.mail_replies.filter(status='applied'),20).get_page(request.GET.get('reply_page')),
+        invoice_reports=Paginator(scope.invoice_reports.select_related('reported_by','reviewed_by'),20).get_page(request.GET.get('report_page')),
         history=Paginator(scope.audit.select_related('actor'), 30).get_page(request.GET.get('history_page')),
         followups=Paginator(scope.followups.select_related('actor'), 20).get_page(request.GET.get('followup_page'))))
 
