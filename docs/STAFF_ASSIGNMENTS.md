@@ -24,7 +24,7 @@ All local sending remains paused. The new recipient preview is read-only: To con
 
 Migration 0009 copies every existing single person/team assignment into the new recipient table before removing the old fields. It preserves assignment UUIDs and history. A downgrade refuses to silently discard additional recipients; restore the backup if a rollback is required after joint assignments have been created.
 
-This phase does not replace the delivery engine with assignment-aware sending. The legacy sender deliberately excludes follow-up records that have a FollowUpAssignment, including stale queued notices, so it cannot fall back to mailing the owner. Weekly summaries remain a separate owner-based workflow. Complete and test assignment-aware delivery, grouping, recipient-change checks and CC audit before resuming mail. No test or scheduled email is authorized by contact import.
+The assignment-aware sender now uses one project per reminder thread with all assignees and required CCs. The legacy owner-only sender still excludes assigned follow-ups, so old queued notices cannot fall back to the owner. Weekly summaries remain separate. Reply tracking logs dated updates and routes reported completion to Accounts review. All sending and reply sync remain paused pending explicit activation. See `BILLING_REPLY_WORKFLOW.md` for checks and mailbox-scoped read setup. No test or scheduled email is authorized by contact import.
 
 ## Subsequent architecture phases
 

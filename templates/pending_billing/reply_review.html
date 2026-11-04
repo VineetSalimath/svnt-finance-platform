@@ -1,0 +1,6 @@
+{% extends 'pending_billing/base.html' %}{% block pending_content %}
+<h1>Review email reply</h1><p>{{ reply.sender }} · {{ reply.received_at }}</p><h2>{{ reply.subject }}</h2><p>{{ reply.reason }}</p><pre>{{ reply.body }}</pre>
+{% if reply.web_link %}<a href="{{ reply.web_link }}" rel="noopener noreferrer" target="_blank">Open original in Outlook</a>{% endif %}
+<p>Logging a reply adds its date and note. A completion report requests Accounts review; it does not change amounts or close the project.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button>Save review</button></form>
+{% endblock %}

@@ -42,6 +42,8 @@ class Scope(models.Model):
     expected_billing_date = models.DateField(null=True, blank=True)
     remarks = models.TextField(blank=True)
     pm_remarks = models.TextField(blank=True)
+    accounts_review_pending = models.BooleanField(default=False)
+    accounts_review_since = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -324,6 +326,12 @@ class EmailDelivery(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
     sender = models.EmailField()
     recipient_address = models.EmailField()
+    scope = models.ForeignKey(Scope, null=True, blank=True, on_delete=models.PROTECT, related_name='project_emails')
+    to_addresses = models.JSONField(default=list)
+    routing_snapshot = models.JSONField(default=dict)
+    trigger_dates = models.JSONField(default=dict)
+    internet_message_id = models.CharField(max_length=998, blank=True, db_index=True)
+    conversation_id = models.CharField(max_length=512, blank=True, db_index=True)
     cc_addresses = models.JSONField(null=True, default=None, blank=True)
     scheduled_date = models.DateField()
     notices = models.ManyToManyField(Notification, related_name='emails')
@@ -338,3 +346,36 @@ class EmailDelivery(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class MailSyncCursor(models.Model):
+    mailbox = models.EmailField()
+    folder = models.CharField(max_length=100)
+    delta_url = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['mailbox','folder'],name='pending_mail_cursor_unique')]
+
+
+class MailReply(models.Model):
+    mailbox = models.EmailField()
+    message_id = models.CharField(max_length=512)
+    internet_message_id = models.CharField(max_length=998, blank=True)
+    conversation_id = models.CharField(max_length=512, blank=True)
+    in_reply_to = models.JSONField(default=list)
+    delivery = models.ForeignKey(EmailDelivery, null=True, on_delete=models.PROTECT, related_name='replies')
+    scope = models.ForeignKey(Scope, null=True, on_delete=models.PROTECT, related_name='mail_replies')
+    sender = models.EmailField(blank=True)
+    received_at = models.DateTimeField()
+    subject = models.CharField(max_length=998, blank=True)
+    body = models.TextField(blank=True)
+    web_link = models.URLField(max_length=2000, blank=True)
+    status = models.CharField(max_length=20, default='review', choices=[('review','Needs review'),('applied','Logged'),('ignored','Ignored')])
+    classification = models.CharField(max_length=30, default='update', choices=[('update','Progress update'),('billing_done','Billing reported done — Accounts review')])
+    reason = models.CharField(max_length=500, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name='+')
+    reviewed_at = models.DateTimeField(null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    class Meta:
+        ordering = ['-received_at','-pk']
+        constraints = [models.UniqueConstraint(fields=['mailbox','message_id'],name='pending_reply_message_unique')]

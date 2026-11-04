@@ -1,8 +1,13 @@
 from django.urls import path
 from . import views
+from . import workflow_views
 
 app_name = 'pending_billing'
 urlpatterns = [
+    path('finance-review/', workflow_views.snapshots, name='snapshot_review'),
+    path('replies/', workflow_views.inbox, name='reply_inbox'),
+    path('replies/<int:pk>/', workflow_views.reply_review, name='reply_review'),
+    path('scopes/<uuid:pk>/accounts-review/', workflow_views.accounts_review, name='accounts_review'),
     path('', views.dashboard, name='dashboard'),
     path('new/', views.edit, name='create'),
     path('staff/', views.staff_directory, name='staff_directory'),

@@ -17,3 +17,7 @@ def internal_address(address, config=None):
 class OutlookTransport(shared.OutlookTransport):
     def __init__(self):
         super().__init__('pending')
+
+    def send_project(self, email):
+        from .graph_mail import send_project
+        return send_project(email)

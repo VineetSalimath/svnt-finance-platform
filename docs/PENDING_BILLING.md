@@ -166,7 +166,9 @@ Imported Remarks count as follow-up context when no later logged outcome exists.
 
 A separate next-follow-up date is optional when an expected billing date exists: the scheduler already uses that billing date for due/overdue checks. The dashboard labels that behavior without populating a date field. The missing-date queue now identifies active scopes with neither date. Generic import setup notes and resolved missing-field notes no longer appear as current problems. Known provisional balances retain their verification badge and a separate Finance review explanation; invoice linking and closure still require financial verification. No balance is automatically certified by this change.
 
-### Proposed reply capture — not implemented or enabled
+### Reply capture design — implemented; activation paused
+
+Assigned delivery and reply capture are now implemented. See `BILLING_REPLY_WORKFLOW.md` for the current operator guide, tested classification rules, Accounts review queue, read-access setup and disabled synchronization task. The following describes the design; mailbox access and sending remain paused.
 
 Use project-specific reminder threads for due/overdue actions, separate from the Friday summary. Store the outbound scope UUID, recipients, Internet message ID and conversation ID. Match incoming replies against the saved thread, confirmed sender and unique scope; a subject/project reference alone is not sufficient. A summary reply covering multiple records needs explicit project references or human review, never an update to every listed project.
 

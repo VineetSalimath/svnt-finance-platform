@@ -20,6 +20,7 @@ def reason_for_kind(scope, policy, today, kind):
     dates = [(getattr(scope, field), label) for field, label in DATE_FIELDS if getattr(scope, field)]
     if kind == 'summary':
         return 'Weekly billing summary' if today.weekday() == policy.summary_weekday else ''
+    if scope.accounts_review_pending: return ''
     if kind == 'reminder':
         return '; '.join(label+' due today' for value, label in dates if value == today)
     if kind == 'overdue':
@@ -55,12 +56,21 @@ def enqueue(today=None):
             for kind in KINDS:
                 reason = reason_for_kind(current, policy, today, kind)
                 if not reason: continue
-                notice, created = Notification.objects.get_or_create(scope=current, recipient=current.owner,
-                    scheduled_date=today, kind=kind, defaults={'reason': reason,
-                        'trigger_dates': dates_snapshot(current) if kind != 'summary' else {},
-                        'result': 'Available in My reminders.'})
-                if created:
-                    count += 1
-                    audit(current, None, 'internal_reminder_queued', {'notification': notice.pk,
-                        'kind': kind, 'recipient': current.owner_id, 'result': notice.result})
+                recipients = {current.owner_id: current.owner}
+                if kind != 'summary' and hasattr(current,'followup_assignment'):
+                    from .access import allowed
+                    recipients = {}
+                    for target in current.followup_assignment.recipients.select_related('person','team'):
+                        people = [target.person] if target.person_id else list(target.team.members.all()) if target.team.active else []
+                        for person in people:
+                            if allowed(person): recipients[person.pk] = person
+                for person in recipients.values():
+                    notice, created = Notification.objects.get_or_create(scope=current, recipient=person,
+                        scheduled_date=today, kind=kind, defaults={'reason': reason,
+                            'trigger_dates': dates_snapshot(current) if kind != 'summary' else {},
+                            'result': 'Available in My reminders.'})
+                    if created:
+                        count += 1
+                        audit(current, None, 'internal_reminder_queued', {'notification': notice.pk,
+                            'kind': kind, 'recipient': person.pk, 'result': notice.result})
     return count

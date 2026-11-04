@@ -1,0 +1,5 @@
+{% extends 'pending_billing/base.html' %}{% block pending_content %}
+<h1>Replies needing review</h1><p>{% if sync_enabled %}Reply synchronization is enabled.{% else %}Reply synchronization is paused or disabled.{% endif %} Only replies that need a project or sender decision appear here. Matched replies are saved on the project.</p>
+{% for reply in page %}<section class="card"><h2><a href="{% url 'pending_billing:reply_review' reply.pk %}">{{ reply.subject }}</a></h2><p>{{ reply.sender }} · {{ reply.received_at }}</p><p>{{ reply.reason }}</p></section>{% empty %}<p>No replies need review.</p>{% endfor %}
+<div class="pager">{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">Previous</a>{% endif %} Page {{ page.number }} {% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next</a>{% endif %}</div>
+{% endblock %}

@@ -36,6 +36,7 @@ def content(recipient, scopes, policy, today, config, kind):
                   f'{"Verified" if component["verified"] else "Provisional / unverified"}: INR {balance:,.2f} basic')
         lines.extend([f'Project: {scope.project_no or scope.pk}', f'Customer: {scope.customer or "Missing"}',
                       f'Customer PO: {scope.customer_po_number or "Missing"}', f'Pending supply: {amount}'])
+        if scope.accounts_review_pending: lines.append('Billing reported done — awaiting Accounts review. Balance remains pending until reconciled.')
         if kind != 'summary': lines.append(f'Action: {reason_for_kind(scope, policy, today, kind)}')
         lines.append(f'Billing date: {scope.expected_billing_date or "Not set"}; next follow-up: {scope.next_follow_up or "Not set"}')
         if config['base_url']: lines.append(f'Open record: {config["base_url"]}/pending-billing/scopes/{scope.pk}/')
@@ -65,7 +66,8 @@ def preview(policy, today=None):
         group['subject'], group['body'] = content(group['recipient'], group['scopes'], policy, today, config, group['kind'])
         group['address'] = group['recipient'].email
         group['blocked'] = not internal_address(group['address'], config)
-    return list(groups.values()), missing_owner
+    from .assigned_mail import previews
+    return list(groups.values()) + previews(policy, today), missing_owner
 
 
 def current_scopes(notices, recipient, policy, today, kind):
@@ -84,6 +86,8 @@ def current_scopes(notices, recipient, policy, today, kind):
 
 
 def queue_digests(today=None):
+    from svnt.outlook_mail import mail_paused
+    if mail_paused(): return 0
     today = today or timezone.localdate()
     policy = ReminderPolicy.objects.filter(pk=1, enabled=True, email_enabled=True).first()
     config = configuration()
@@ -106,10 +110,16 @@ def queue_digests(today=None):
                 audit(None, None, 'email_queued', {'email': str(email.pk), 'kind': kind,
                     'recipient': recipient_id, 'records': len(scopes)})
                 count += 1
-    return count
+    from .assigned_mail import queue
+    return count + queue(policy, today)
 
 
 def deliver_one(email_id, transport=None):
+    from svnt.outlook_mail import mail_paused
+    if mail_paused(): return False
+    if EmailDelivery.objects.filter(pk=email_id, scope__isnull=False).exists():
+        from .assigned_mail import deliver
+        return deliver(email_id, transport)
     # Never reclaim accepted, failed, uncertain or interrupted sending attempts.
     if not EmailDelivery.objects.filter(pk=email_id, status='pending').update(status='sending', attempted_at=timezone.now()):
         return False

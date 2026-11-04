@@ -15,17 +15,18 @@
 </section>
 <section class="card"><h2>Reminder rules</h2>
   <p>Three separate emails: a weekly summary of all open records (Friday by default), reminders on the billing or follow-up due date, and overdue follow-ups every 5 calendar days by default. Overdue intervals start from the earliest overdue date on each record. Closed and sample records are excluded.</p>
-  <p>Each owner receives at most one email of each type per day. A weekly summary does not replace reminders or overdue follow-ups. Due-date and overdue emails can also fall on weekends. Dates and sending time use Asia/Kolkata.</p>
+  <p>Weekly summaries are grouped by owner. Assigned reminders and overdue follow-ups use one project per email thread, at most once per project and purpose each day, addressed to all assignees with the owner, Vineet and Sampath copied. A weekly summary does not replace follow-ups. Dates and sending time use Asia/Kolkata.</p>
   <form method="post">{% csrf_token %}<input type="hidden" name="action" value="save">{{ form.as_p }}<button class="primary">Save reminder rules</button></form>
   <p>Saving rules does not install or start a schedule. The reminder job must run at or after this time each day. With the local Windows schedule, the computer must be on and the configured Windows user signed in; the browser need not be open.</p>
 </section>
 <section class="card"><h2>Preview owner emails</h2>
-  <p>Records with the new follow-up assignment use the To/CC preview on their record page. Their scheduled follow-up delivery is held until the assignment-aware delivery upgrade is complete. Weekly owner summaries remain separate. All local emails remain paused.</p>
+  <p>Assigned project reminders appear alongside separate weekly owner summaries. Replies to project reminders can update follow-up history when reply synchronization is enabled. Billing-completion reports go to Accounts review and pause manager chasers without reducing balances. All sending still requires the global mail pause to be lifted explicitly.</p>
   <form method="get"><label>Preview date <input type="date" name="preview_date" value="{{ preview_date|date:'Y-m-d' }}"></label><button>Preview</button> <a href="?preview_date={{ next_summary_date|date:'Y-m-d' }}">Preview next weekly summary</a></form>
   <p>This preview does not queue or send email. It shows records eligible under the saved rules, even while reminders are disabled.</p>
   {% if missing_owner %}<p><strong>{{ missing_owner }} open records have no internal owner.</strong> Assign owners before reminders can reach the right people.</p>{% endif %}
   {% for preview in previews %}<details><summary>{{ preview.kind_label }} · {{ preview.recipient }} · {{ preview.scopes|length }} records · {{ preview.address|default:'Email missing' }}{% if preview.blocked %} · Email needs attention{% endif %}</summary>
-    {% if preview.blocked %}<p>The owner needs a valid company email address on their platform account.</p>{% endif %}
+    {% if preview.blocked %}<p>Recipient configuration needs review.</p>{% for issue in preview.issues %}<p>{{ issue }}</p>{% endfor %}{% endif %}
+    {% if preview.cc %}<p>CC: {{ preview.cc|join:', ' }}</p>{% endif %}
     <p><strong>{{ preview.subject }}</strong></p><pre>{{ preview.body }}</pre></details>
   {% empty %}<p>No emails are due on this preview date. Assign an owner with module access, set billing/follow-up dates for alerts, or preview the weekly summary day.</p>{% endfor %}
 </section>
