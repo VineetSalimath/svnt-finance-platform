@@ -19,7 +19,7 @@ from .models import Receivable, Retention, ImportBatch, ReminderPolicy, Notifica
 from .forms import ReceivableForm, RetentionForm, MovementForm, FollowUpForm, RescheduleForm, PolicyForm, suggested_due_date
 from .services import save_item, add_movement, add_followup, reschedule_followup, audit
 from .history import followup_summary
-from .importing import preview_import, review_rows, commit_import
+from .importing import preview_import, review_rows, commit_import, refresh_review
 
 
 def context(request, **kwargs):
@@ -106,7 +106,8 @@ def detail(request, pk):
         followup_stats=history,followup_page=Paginator(history['entries'],20).get_page(request.GET.get('followup_page')),
         date_history=Paginator(item.date_changes.select_related('actor'),30).get_page(request.GET.get('date_page')),
         editable_details=editable_details,
-        activities=Paginator(item.activities.select_related('actor'),50).get_page(request.GET.get('history_page')),source=getattr(item,'source_row',None)))
+        activities=Paginator(item.activities.select_related('actor'),50).get_page(request.GET.get('history_page')),source=getattr(item,'source_row',None),
+        import_sources=item.source_rows.select_related('batch').order_by('-batch__committed_at','-pk')))
 
 
 @never_cache
@@ -174,12 +175,20 @@ def imports(request):
     if request.method=='POST':
         upload=request.FILES.get('workbook')
         try:
-            if not upload or not upload.name.lower().endswith('.xlsx'): raise ValidationError('Choose an XLSX workbook.')
-            if upload.size>10*1024*1024: raise ValidationError('Workbook exceeds 10 MB.')
-            batch=preview_import(upload.read(),upload.name,request.user)
+            mode=request.POST.get('input_kind','workbook')
+            options={'snapshot_date':request.POST.get('snapshot_date') or None}
+            if mode=='paste':
+                batch=preview_import(request.POST.get('pasted_data',''),'Pasted Excel cells.tsv',request.user,
+                    input_kind='paste',kind=request.POST.get('kind'),**options)
+            elif mode=='workbook':
+                if not upload or not upload.name.lower().endswith('.xlsx'): raise ValidationError('Choose an XLSX workbook.')
+                if upload.size>10*1024*1024: raise ValidationError('Workbook exceeds 10 MB.')
+                batch=preview_import(upload.read(),upload.name,request.user,**options)
+            else: raise ValidationError('Choose upload or paste.')
             return redirect('receivables:import_review',pk=batch.pk)
         except ValidationError as exc: messages.error(request,' '.join(exc.messages))
-    return render(request,'receivables/imports.html',context(request,batches=ImportBatch.objects.order_by('-created_at')[:30]))
+    return render(request,'receivables/imports.html',context(request,batches=ImportBatch.objects.order_by('-created_at')[:30],
+        pasted_data=request.POST.get('pasted_data',''),paste_kind=request.POST.get('kind','receivable')))
 
 
 @never_cache
@@ -192,20 +201,29 @@ def import_review(request, pk):
         try:
             if request.POST.get('action')=='commit':
                 if request.POST.get('acknowledge')!='yes': raise ValidationError('Confirm that you reviewed the decisions and remaining issues.')
-                count=commit_import(batch,request.user); messages.success(request,f'Imported {count} records. Verify balances, dates and assignments before use.')
+                count=commit_import(batch,request.user); messages.success(request,f'Applied {count} reviewed rows. Matched records were updated in place. Verify balances, dates and assignments before use.')
+            elif request.POST.get('action')=='refresh':
+                refresh_review(batch,request.user);messages.success(request,'Validation refreshed. Review decisions have been reset against the current records.')
+            elif request.POST.get('action')=='approve_valid':
+                count=review_rows(batch,request.user,disposition='include',note='Approved valid rows after reviewing the import preview.')
+                messages.success(request,f'Approved {count} valid rows. Rows with issues remain for review.')
             else:
                 row_id=request.POST.get('row_id')
                 if row_id and not row_id.isdigit(): raise ValidationError('Invalid source row.')
                 count=review_rows(batch,request.user,int(row_id) if row_id else None,request.POST.get('disposition',''),request.POST.get('note',''))
-                messages.success(request,f'Reviewed {count} rows. Duplicate candidates require individual decisions.')
+                messages.success(request,f'Reviewed {count} rows.')
             return redirect('receivables:import_review',pk=pk)
         except ValidationError as exc: messages.error(request,' '.join(exc.messages))
-    rows=batch.rows.all()
+    rows=list(batch.rows.all())
+    counts={action:sum(row.plan.get('action')==action for row in rows) for action in ['create','update','unchanged']}
+    eligible=sum(row.bulk_eligible and row.disposition=='pending' for row in rows)
+    needs_refresh=any(row.kind and not row.plan for row in rows)
     selected=request.GET.get('show','transactions')
-    if selected=='pending': rows=rows.filter(disposition='pending')
-    elif selected=='transactions': rows=rows.exclude(kind='')
+    if selected=='pending': rows=[row for row in rows if row.disposition=='pending']
+    elif selected=='issues': rows=[row for row in rows if row.kind and not row.bulk_eligible]
+    elif selected!='all': rows=[row for row in rows if row.kind];selected='transactions'
     page=Paginator(rows,40).get_page(request.GET.get('page'))
-    return render(request,'receivables/import_review.html',context(request,batch=batch,page=page,selected=selected,
+    return render(request,'receivables/import_review.html',context(request,batch=batch,page=page,selected=selected,counts=counts,eligible=eligible,needs_refresh=needs_refresh,
         pending=batch.rows.filter(disposition='pending').count(),included=batch.rows.filter(disposition='include').count(),
         excluded=batch.rows.filter(disposition='exclude').count(),reference_count=batch.rows.filter(disposition='reference').count()))
 

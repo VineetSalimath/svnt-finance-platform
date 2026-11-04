@@ -160,13 +160,12 @@ class TrackerTests(TestCase):
         with self.assertRaises(ValidationError):commit_import(batch,self.admin)
         batch.refresh_from_db();assert batch.committed_at is None
         review_rows(batch,self.admin,disposition='include',note='Synthetic review; incomplete fields remain flagged')
+        review_rows(batch,self.admin,batch.rows.get(kind='receivable').pk,'include','Reviewed invalid due date; preserve it for later correction')
         assert commit_import(batch,self.admin)==2
         imported=Receivable.objects.get(reference='SYN-001');assert imported.balance==100
         assert not imported.balance_confirmed and imported.balance_as_of is None and imported.movements.count()==0
         with self.assertRaises(ValidationError):commit_import(batch,self.admin)
-        again=preview_import(data,'synthetic.xlsx',self.admin)
-        for row in again.rows.exclude(kind=''):review_rows(again,self.admin,row.pk,'include','Explicit synthetic duplicate review')
-        with self.assertRaises(ValidationError):commit_import(again,self.admin)
+        with self.assertRaises(ValidationError):preview_import(data,'synthetic.xlsx',self.admin)
         assert Receivable.objects.filter(reference='SYN-001').count()==1
 
     def test_duplicate_candidates_require_individual_decisions(self):
@@ -221,6 +220,7 @@ class TrackerTests(TestCase):
 
     def test_new_duplicate_after_preview_blocks_atomic_commit(self):
         batch=preview_import(workbook_bytes(),'synthetic.xlsx',self.admin)
+        review_rows(batch,self.admin,batch.rows.get(kind='receivable').pk,'include','Reviewed invalid date separately')
         review_rows(batch,self.admin,disposition='include',note='Synthetic review')
         Receivable.objects.create(kind='receivable',created_by=self.admin,reference='SYN-001')
         with self.assertRaises(ValidationError):commit_import(batch,self.admin)

@@ -60,6 +60,10 @@ class WorkItem(models.Model):
                                               models.Q(opening_balance__isnull=True), name='tracker_nonnegative_opening')]
 
     @property
+    def source_row(self):
+        return max(self.source_rows.all(), key=lambda row: (row.batch.committed_at or row.batch.created_at, row.pk), default=None)
+
+    @property
     def balance(self):
         if self.opening_balance is None:
             return None
@@ -181,6 +185,8 @@ class ImportBatch(models.Model):
     committed_at = models.DateTimeField(null=True)
     mappings = models.JSONField(default=dict)
     warnings = models.JSONField(default=list)
+    input_kind = models.CharField(max_length=12, default='workbook')
+    snapshot_date = models.DateField(null=True, blank=True)
 
 
 class ImportRow(models.Model):
@@ -194,11 +200,26 @@ class ImportRow(models.Model):
     disposition = models.CharField(max_length=12, default='pending', choices=[('pending', 'Pending'),
                                     ('include', 'Include'), ('exclude', 'Exclude'), ('reference', 'Reference only')])
     review_note = models.TextField(blank=True)
-    item = models.OneToOneField(WorkItem, null=True, on_delete=models.PROTECT, related_name='source_row')
+    item = models.ForeignKey(WorkItem, null=True, on_delete=models.PROTECT, related_name='source_rows')
+    plan = models.JSONField(default=dict)
+
+    @property
+    def review_issues(self):
+        optional = {'Missing due date', 'Missing customer contact', 'Internal owner needs assignment',
+                    'Balance needs review; historical receipts are not deducted again', 'Due date needs verification'}
+        return [issue for issue in self.issues if issue not in optional]
+
+    @property
+    def bulk_eligible(self):
+        return bool(self.kind and self.plan) and not self.review_issues and not self.plan.get('blocked')
 
     class Meta:
         ordering = ['sheet', 'row_number']
         constraints = [models.UniqueConstraint(fields=['batch','sheet','row_number'], name='unique_import_source_row')]
+
+
+class ImportLock(models.Model):
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
 
 
 class ReminderPolicy(models.Model):

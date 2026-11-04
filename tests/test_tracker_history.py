@@ -132,7 +132,8 @@ class HistoryTests(TestCase):
 
     def test_existing_import_source_populates_only_new_information_fields(self):
         batch=preview_import(workbook_bytes(),'synthetic.xlsx',self.admin)
-        review_rows(batch,self.admin,disposition='include',note='Reviewed synthetic snapshot');commit_import(batch,self.admin)
+        for row in batch.rows.exclude(kind=''): review_rows(batch,self.admin,row.pk,'include','Reviewed synthetic snapshot')
+        commit_import(batch,self.admin)
         imported=Receivable.objects.get(reference='SYN-001')
         assert imported.historical_received_amount==50 and imported.balance==100
         Receivable.objects.filter(pk=imported.pk).update(historical_received_amount=None)
